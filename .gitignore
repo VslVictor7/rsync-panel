@@ -1,0 +1,4 @@
+/.env
+/backend/openapi.json
+/frontend/node_modules/
+/frontend/dist/

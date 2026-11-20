@@ -1,0 +1,6 @@
+.git
+.env
+backend/openapi.json
+frontend/dist
+frontend/node_modules
+frontend/src/generated

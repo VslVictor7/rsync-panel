@@ -1,0 +1,50 @@
+# Painel rsync
+
+Painel web para copiar pastas ou arquivos entre dois destinos NFS. O Go serve a interface React e a API na mesma porta. Nada é removido da origem.
+
+## Rodar no Docker
+
+1. Monte os exports NFS no **host Linux que roda o Docker**. Use raízes distintas, sem sobreposição: por exemplo, o export de downloads e o da biblioteca. Confirme que ambos estão montados antes de iniciar, com `findmnt -T /mnt/nfs-downloads` e `findmnt -T /mnt/nfs-library`. Um diretório local vazio não é um export montado.
+2. Copie `.env.example` para `.env`. Configure os caminhos dos mounts e o UID/GID numérico usado no OMV. A conta precisa ler a origem e gravar no destino.
+3. Execute `docker compose up --build` (ou `make run`). Abra `http://127.0.0.1:8080`.
+
+O Compose monta a origem **somente leitura**. O tráfego de cópia passa pelo host Docker; não é uma cópia interna do OMV. O painel não tem login: deixe a porta em loopback e use um túnel SSH para acessar de outro computador, ou use um proxy privado com autenticação. Não exponha a porta diretamente à internet.
+
+A imagem final usa `scratch`: contém só o servidor Go, os arquivos da interface e o `rsync` com suas bibliotecas. Não inclui shell nem gerenciador de pacotes; use `docker compose logs panel` para diagnóstico.
+
+### Experimentar no Windows sem NFS
+
+Com o Docker Desktop em modo Linux, configure `NFS_SOURCE` e `NFS_DESTINATION` no `.env` com duas pastas locais já existentes (por exemplo, `D:/Mídia/rsync-panel-demo/origem` e `D:/Mídia/rsync-panel-demo/destino`). Use `PRESERVE_OWNERSHIP=false` para não tentar reaplicar os IDs Unix apresentados pelo Windows. Ao trocar para os exports do OMV, volte para `PRESERVE_OWNERSHIP=true`. Rode `docker compose up --build` normalmente.
+
+## Usar
+
+- **Pasta inteira:** abra a pasta que quer copiar. No destino, escolha a pasta pai. A cópia cria uma subpasta com o nome da origem. A raiz da origem não pode ser copiada inteira.
+- **Arquivos selecionados:** marque de 1 a 500 arquivos de uma mesma pasta. Use uma pasta existente como destino ou informe o nome de uma nova subpasta. O painel mostra o caminho final antes da confirmação.
+- O painel recusa conflitos identificados antes de iniciar. Para uma pasta inteira, o diretório final deve ser novo; não há mesclagem. Arquivos selecionados são publicados sem substituir nomes existentes: o export de destino precisa permitir hard links dentro do diretório de destino. Esses links são para arquivos **temporários no destino**, nunca para a origem. A cópia ocupa espaço próprio.
+- Copie arquivos que já terminaram de baixar. Não altere a origem nem escreva manualmente na pasta nova enquanto ela estiver sendo copiada. Links simbólicos e arquivos especiais não são copiados.
+- Há uma cópia por vez. Se falhar, arquivos completos podem permanecer no destino; o painel não os apaga nem retoma a cópia automaticamente. Se o container for interrompido no meio de uma cópia de arquivos, pode ficar uma pasta oculta `.rsync-panel-*` no destino. Inspecione o destino antes de tentar novamente. O status da última cópia é mantido em memória até o servidor reiniciar.
+
+### UID, GID e permissões
+
+O adaptador pede ao `rsync` para preservar proprietário, grupo, modo e data de modificação. O servidor NFS precisa permitir esses atributos para a identidade configurada; `--numeric-ids` não eleva privilégios. O caso mais simples é que os arquivos pertençam ao mesmo `PUID`/`PGID` usados no container. Se os arquivos tiverem proprietários diferentes ou o export mapear IDs, uma cópia pode falhar ao ajustar os atributos. ACLs e atributos estendidos não são copiados.
+
+Para conferir no OMV, copie um arquivo pequeno para uma subpasta nova pelo painel. Defina `origem` e `copia` com os caminhos e execute no host Linux:
+
+```sh
+cmp -- "$origem" "$copia" &&
+  test "$(stat -c '%u:%g:%a' -- "$origem")" = "$(stat -c '%u:%g:%a' -- "$copia")"
+```
+
+Repita o pedido para o mesmo arquivo: o painel deve informar o conflito e manter o original e a cópia intactos.
+
+## Desenvolvimento
+
+- `backend/cmd/server`: Go 1.27.4, configuração e servidor HTTP.
+- `backend/internal/transfer`: seleção, conflitos e estado da cópia.
+- `backend/internal/httpapi` e `backend/internal/rsync`: adaptadores Huma e rsync.
+- `frontend/src/app/transfers` e `frontend/src/features/transfers`: tela e recursos de cópia.
+- `frontend/src/generated/api.ts`: cliente, tipos e hooks TanStack Query gerados pelo Orval em um único arquivo. Não edite manualmente.
+
+Com Go 1.27.4 e Node 24 instalados, execute `npm --prefix frontend ci`. Use `make generate` após alterar a API e `make check` para verificar Go, ESLint e a compilação do frontend. O OpenAPI em execução fica em `/openapi.json`, a documentação em `/docs` e os erros da API Huma usam RFC 9457.
+
+Para iterar na interface no host, `npm --prefix frontend run dev` encaminha `/api` para o painel na porta `8080`. A execução nativa do backend requer Linux com `rsync`, o frontend compilado e caminhos configurados em `SOURCE_DIR` e `DESTINATION_DIR`; em outros sistemas, use Docker.
