@@ -1,0 +1,25 @@
+name: rsync-local
+services:
+  panel:
+    build: .
+    init: true
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PRESERVE_OWNERSHIP: "false"
+    ports:
+      - "${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: "${NFS_SOURCE:?configure o caminho local NFS_SOURCE no .env}"
+        target: /data/source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${NFS_DESTINATION:?configure o caminho local NFS_DESTINATION no .env}"
+        target: /data/destination
+        bind:
+          create_host_path: false

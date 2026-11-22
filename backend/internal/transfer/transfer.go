@@ -103,12 +103,27 @@ func validateDir(root *os.Root, name string) error {
 	return nil
 }
 
+func reservedDestination(name string) bool {
+	first, _, _ := strings.Cut(name, "/")
+	return strings.EqualFold(first, "qbittorrent")
+}
+
+func checkDestination(name string) error {
+	if reservedDestination(name) {
+		return fmt.Errorf("%w: qbittorrent é reservado para o cliente de torrent", ErrInvalid)
+	}
+	return nil
+}
+
 func (s *Service) Browse(side, dir string) ([]Entry, error) {
 	root := s.source
 	switch side {
 	case "source":
 	case "destination":
 		root = s.destination
+		if err := checkDestination(dir); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, ErrInvalid
 	}
@@ -121,7 +136,7 @@ func (s *Service) Browse(side, dir string) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, len(items))
 	for _, item := range items {
-		if !validName(item.Name()) {
+		if !validName(item.Name()) || (side == "destination" && dir == "." && reservedDestination(item.Name())) {
 			continue
 		}
 		switch {
@@ -187,6 +202,9 @@ func (s *Service) prepare(req Request) (Task, error) {
 	if err := validateDir(s.source, req.Source); err != nil {
 		return task, err
 	}
+	if err := checkDestination(req.Destination); err != nil {
+		return task, err
+	}
 	if err := validateDir(s.destination, req.Destination); err != nil {
 		return task, err
 	}
@@ -239,6 +257,9 @@ func (s *Service) prepare(req Request) (Task, error) {
 		}
 	}
 	for _, name := range paths {
+		if err := checkDestination(name); err != nil {
+			return task, err
+		}
 		_, err := s.destination.Lstat(name)
 		switch {
 		case err == nil:

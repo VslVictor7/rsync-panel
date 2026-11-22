@@ -1,4 +1,5 @@
 import { useBrowse } from '../../generated/api'
+import type { ReactNode } from 'react'
 import type { BrowseParams } from '../../generated/api'
 import { errorMessage } from './errorMessage'
 
@@ -7,57 +8,80 @@ interface Props {
   path: string
   onNavigate: (path: string) => void
   selection?: { files: string[]; toggle: (name: string) => void }
+  footer: ReactNode
 }
 
-export function FolderPicker({ side, path, onNavigate, selection }: Props) {
+export function FolderPicker({ side, path, onNavigate, selection, footer }: Props) {
   const { data, error, isPending, isFetching, refetch } = useBrowse({ side, path })
-  const entries = data?.entries.filter((entry) => entry.kind === 'folder' || selection) ?? []
+  const entries = data?.entries
+    .filter((entry) => side === 'source' || entry.kind === 'folder')
+    .sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder'))
+  const isSource = side === 'source'
+  const title = isSource ? 'Origem' : 'Destino'
+  const root = isSource ? 'Downloads' : 'Mídia'
   const parts = path === '.' ? [] : path.split('/')
+  const crumbs = [root, ...parts]
 
   return (
-    <fieldset>
-      <legend>{side === 'source' ? 'Origem' : 'Destino'}</legend>
-      <nav className="breadcrumb" aria-label={`Caminho de ${side === 'source' ? 'origem' : 'destino'}`}>
-        <button type="button" onClick={() => onNavigate('.')} disabled={path === '.'}>Raiz</button>
-        {parts.map((part, i) => (
+    <section className="folder-picker" aria-labelledby={`${side}-title`}>
+      <header className="pane-heading">
+        <h2 id={`${side}-title`}>{title}</h2>
+        <span>{isSource ? 'Somente leitura' : 'Local da cópia'}</span>
+      </header>
+      <div className="pane-toolbar">
+        <button type="button" disabled={path === '.'} onClick={() => onNavigate(parts.slice(0, -1).join('/') || '.')}>
+          <span aria-hidden="true">↑ </span>Subir um nível
+        </button>
+        <button type="button" disabled={isFetching} onClick={() => void refetch()}>
+          <span aria-hidden="true">↻ </span>Atualizar
+        </button>
+      </div>
+      <nav className="breadcrumb" aria-label={`Caminho: ${title}`}>
+        {crumbs.map((part, i) => (
           <span key={i}>
-            {' / '}
-            <button
-              type="button"
-              disabled={i === parts.length - 1}
-              onClick={() => onNavigate(parts.slice(0, i + 1).join('/'))}
-            >
-              {part}
-            </button>
+            {i > 0 && <span className="crumb-divider" aria-hidden="true">›</span>}
+            {i === crumbs.length - 1
+              ? <span aria-current="location">{part}</span>
+              : <button type="button" onClick={() => onNavigate(parts.slice(0, i).join('/') || '.')}>{part}</button>}
           </span>
         ))}
       </nav>
-      <button type="button" disabled={isFetching} onClick={() => void refetch()}>Atualizar lista</button>
-      {isPending && <p role="status">Carregando…</p>}
-      {error && <p role="alert">{errorMessage(error)}</p>}
-      {data && entries.length === 0 && <p>Nenhum item disponível nesta pasta.</p>}
-      {entries.length > 0 && (
-        <ul className="entries">
-          {entries.map(({ name, kind }) => (
-            <li key={name}>
-              {kind === 'folder' ? (
-                <button type="button" onClick={() => onNavigate(path === '.' ? name : `${path}/${name}`)}>
-                  {name}/
-                </button>
-              ) : selection && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={selection.files.includes(name)}
-                    onChange={() => selection.toggle(name)}
-                  />
-                  {name}
-                </label>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </fieldset>
+      <div className="list-heading" aria-hidden="true">Nome</div>
+      <div className="list-body">
+        {isPending && <p role="status">Carregando pasta…</p>}
+        {error && <p role="alert">{errorMessage(error)}</p>}
+        {entries?.length === 0 && <p>{isSource ? 'Esta pasta está vazia.' : 'Não há subpastas neste local.'}</p>}
+        {!!entries?.length && (
+          <ul className="entries" aria-label={`Conteúdo: ${title}`}>
+            {entries.map(({ name, kind }) => (
+              <li key={name}>
+                {kind === 'folder' ? (
+                  <button className="entry" type="button" onClick={() => onNavigate(path === '.' ? name : `${path}/${name}`)}>
+                    <span className="item-icon folder-icon" aria-hidden="true" />
+                    {name}
+                  </button>
+                ) : selection ? (
+                  <label className="entry" data-selected={selection.files.includes(name)}>
+                    <input
+                      type="checkbox"
+                      checked={selection.files.includes(name)}
+                      onChange={() => selection.toggle(name)}
+                    />
+                    <span className="item-icon file-icon" aria-hidden="true" />
+                    {name}
+                  </label>
+                ) : (
+                  <span className="entry">
+                    <span className="item-icon file-icon" aria-hidden="true" />
+                    {name}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="pane-footer">{footer}</div>
+    </section>
   )
 }

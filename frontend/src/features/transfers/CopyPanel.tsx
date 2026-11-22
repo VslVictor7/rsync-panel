@@ -24,8 +24,9 @@ export function CopyPanel() {
     },
   })
   const job = current.data?.job
-  const subfolder = mode === 'folder' ? (source === '.' ? '' : source.split('/').at(-1)) : newFolder
-  const target = [destination === '.' ? '' : destination, subfolder].filter(Boolean).join('/')
+  const sourceFolder = source === '.' ? '' : source.split('/').at(-1)
+  const subfolder = mode === 'folder' ? sourceFolder : newFolder
+  const target = ['Mídia', destination === '.' ? '' : destination, subfolder].filter(Boolean).join('/')
   const ready = mode === 'folder' ? source !== '.' : files.length > 0 && files.length <= 500
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -37,10 +38,10 @@ export function CopyPanel() {
   }
 
   return (
-    <>
-      <form onSubmit={submit}>
+    <form onSubmit={submit}>
+      <div className="workspace">
         <fieldset className="mode">
-          <legend>O que copiar?</legend>
+          <legend>Modo de cópia</legend>
           <label>
             <input type="radio" name="mode" checked={mode === 'folder'} onChange={() => setMode('folder')} />
             Pasta inteira
@@ -49,12 +50,12 @@ export function CopyPanel() {
             <input type="radio" name="mode" checked={mode === 'files'} onChange={() => setMode('files')} />
             Arquivos selecionados
           </label>
+          <p>
+            {mode === 'folder'
+              ? 'A pasta aberta na origem é a pasta que será copiada.'
+              : 'Abra uma pasta na origem e marque os arquivos que quer copiar.'}
+          </p>
         </fieldset>
-        <p>
-          {mode === 'folder'
-            ? 'Abra a pasta que quer copiar. A pasta aberta é a selecionada.'
-            : 'Abra uma pasta e marque de 1 a 500 arquivos que quer copiar.'}
-        </p>
         <div className="pickers">
           <FolderPicker
             side="source"
@@ -66,45 +67,60 @@ export function CopyPanel() {
                 ? selected.filter((file) => file !== name)
                 : [...selected, name]),
             } : undefined}
+            footer={mode === 'folder'
+              ? sourceFolder ? <><strong>Pasta selecionada:</strong> {sourceFolder}</> : 'Abra uma pasta para selecioná-la.'
+              : <><strong>{files.length} {files.length === 1 ? 'arquivo marcado' : 'arquivos marcados'}</strong> · até 500 por cópia</>}
           />
-          <FolderPicker side="destination" path={destination} onNavigate={setDestination} />
+          <FolderPicker
+            side="destination"
+            path={destination}
+            onNavigate={setDestination}
+            footer={mode === 'files' ? (
+              <label className="new-folder">
+                Criar subpasta ao copiar
+                <input type="text" value={newFolder} placeholder="Nome da subpasta (opcional)" onChange={(event) => setNewFolder(event.target.value)} />
+              </label>
+            ) : 'A pasta copiada mantém o nome original.'}
+          />
         </div>
-        {mode === 'files' && (
-          <p>
-            <label htmlFor="new-folder">Nova subpasta (opcional): </label>
-            <input id="new-folder" type="text" value={newFolder} onChange={(event) => setNewFolder(event.target.value)} />
-          </p>
-        )}
-        <p>
-          <strong>Destino final: </strong>
-          {ready ? <code>destino/{target ? `${target}/` : ''}</code> : '—'}
-          {mode === 'files' && ` · ${files.length} selecionado(s)`}
-        </p>
-        <button type="submit" disabled={!ready || current.isPending || copy.isPending || job?.state === 'running'}>
-          {copy.isPending ? 'Iniciando…' : 'Copiar'}
-        </button>
-        {copy.error && <p role="alert">{errorMessage(copy.error)}</p>}
-      </form>
-      <section aria-labelledby="status-heading">
-        <h2 id="status-heading">Status</h2>
-        {current.error && <p role="alert">Não foi possível consultar o status: {errorMessage(current.error)}</p>}
-        {current.isPending && <p role="status">Consultando…</p>}
-        {job ? (
-          <>
-            <p role="status">
-              {job.state === 'running' ? 'Copiando' : job.state === 'succeeded' ? 'Cópia concluída' : 'Cópia falhou'}
-              {' — '}<code>destino/{job.destination === '.' ? '' : `${job.destination}/`}</code>
+      </div>
+      <footer className="copy-footer">
+        <div className="copy-action">
+          <div className="copy-summary">
+            <strong>Resumo da cópia</strong>
+            <p>
+              {ready
+                ? <>Copiar {mode === 'folder' ? 'a pasta' : files.length === 1 ? '1 arquivo' : `${files.length} arquivos`} para <code>{target}/</code></>
+                : 'Selecione o que copiar para ver o destino final.'}
             </p>
-            <progress aria-label="Progresso da cópia" max={100} value={job.progress} />{' '}
-            {job.progress}%
-            {job.error && (
-              <p role="alert">
-                {job.error} A origem foi mantida; arquivos concluídos podem ter ficado no destino.
+          </div>
+          <button className="primary" type="submit" disabled={!ready || current.isPending || copy.isPending || job?.state === 'running'}>
+            {copy.isPending ? 'Iniciando…' : 'Copiar'}
+          </button>
+        </div>
+        {copy.error && <p role="alert">{errorMessage(copy.error)}</p>}
+        <section className="copy-status" aria-label="Estado da cópia">
+          {current.error && <p role="alert">Não foi possível consultar o status: {errorMessage(current.error)}</p>}
+          {current.isPending && <p role="status">Consultando…</p>}
+          {job ? (
+            <>
+              <p role="status">
+                <strong>{job.state === 'running' ? 'Copiando' : job.state === 'succeeded' ? 'Cópia concluída' : 'Cópia falhou'}</strong>
+                {' — '}<code>Mídia/{job.destination === '.' ? '' : `${job.destination}/`}</code>
               </p>
-            )}
-          </>
-        ) : !current.isPending && !current.error && <p>Nenhuma cópia nesta sessão do servidor.</p>}
-      </section>
-    </>
+              <div className="progress">
+                <progress aria-label="Progresso da cópia" max={100} value={job.progress} />
+                <span>{job.progress}%</span>
+              </div>
+              {job.error && (
+                <p role="alert">
+                  {job.error} A origem foi mantida; arquivos concluídos podem ter ficado no destino.
+                </p>
+              )}
+            </>
+          ) : !current.isPending && !current.error && <p>Pronto. Nenhuma cópia nesta sessão.</p>}
+        </section>
+      </footer>
+    </form>
   )
 }

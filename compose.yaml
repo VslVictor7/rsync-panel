@@ -9,16 +9,33 @@ services:
     environment:
       PRESERVE_OWNERSHIP: "${PRESERVE_OWNERSHIP:-true}"
     ports:
-      - "${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8080}:8080"
+      - "8089:8080"
     volumes:
-      - type: bind
-        source: "${NFS_SOURCE:?configure NFS_SOURCE no .env}"
+      - type: volume
+        source: media
         target: /data/source
         read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: "${NFS_DESTINATION:?configure NFS_DESTINATION no .env}"
+        volume:
+          nocopy: true
+          subpath: qbittorrent/downloads
+      - type: volume
+        source: media
         target: /data/destination
-        bind:
-          create_host_path: false
+        volume:
+          nocopy: true
+      # Hide the writable alias of the torrent tree under the destination root.
+      - type: volume
+        source: media
+        target: /data/destination/qbittorrent
+        read_only: true
+        volume:
+          nocopy: true
+          subpath: qbittorrent
+
+volumes:
+  media:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=endereco-do-omv,nfsvers=${NFS_VERSION:-4},rw,hard"
+      device: ":/algum-export-aqui"

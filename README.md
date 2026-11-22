@@ -1,20 +1,28 @@
 # Painel rsync
 
-Painel web para copiar pastas ou arquivos entre dois destinos NFS. O Go serve a interface React e a API na mesma porta. Nada é removido da origem.
+Painel web para copiar pastas ou arquivos de `qbittorrent/downloads` para outros diretórios do mesmo export NFS. O Go serve a interface React e a API na mesma porta. Nada é removido da origem.
 
 ## Rodar no Docker
 
-1. Monte os exports NFS no **host Linux que roda o Docker**. Use raízes distintas, sem sobreposição: por exemplo, o export de downloads e o da biblioteca. Confirme que ambos estão montados antes de iniciar, com `findmnt -T /mnt/nfs-downloads` e `findmnt -T /mnt/nfs-library`. Um diretório local vazio não é um export montado.
-2. Copie `.env.example` para `.env`. Configure os caminhos dos mounts e o UID/GID numérico usado no OMV. A conta precisa ler a origem e gravar no destino.
+1. Use um **host Linux com Docker Engine e Compose que suportem `volume.subpath`** e consigam acessar `omv-nfs.santoslabs.org`. O Docker monta `omv-nfs.santoslabs.org:/export/media` diretamente; não precisa montar `/mnt/nfs` antes. A pasta `qbittorrent/downloads` já deve existir no export.
+2. Copie `.env.example` para `.env` e ajuste o UID/GID numérico usado no OMV. A conta precisa ler a origem e gravar no destino. O padrão é NFSv4; se a VM usa outra versão, confira `findmnt -no OPTIONS /mnt/nfs` e ajuste `NFS_VERSION`. Mantenha `PRESERVE_OWNERSHIP=true` para o NFS.
 3. Execute `docker compose up --build` (ou `make run`). Abra `http://127.0.0.1:8080`.
 
-O Compose monta a origem **somente leitura**. O tráfego de cópia passa pelo host Docker; não é uma cópia interna do OMV. O painel não tem login: deixe a porta em loopback e use um túnel SSH para acessar de outro computador, ou use um proxy privado com autenticação. Não exponha a porta diretamente à internet.
+A origem é montada **somente para leitura**. O destino abre na raiz do export para navegar livremente, exceto `qbittorrent`: esse caminho fica oculto na listagem, bloqueado na API e coberto por um mount somente leitura no container. O tráfego de cópia passa pelo host Docker; não é uma cópia interna do OMV.
+
+Para conferir o bloqueio sem copiar nada, execute no host do painel (deve retornar `400`):
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:8080/api/folders?side=destination&path=qbittorrent/downloads'
+```
+
+O painel não tem login: deixe a porta em loopback e use um túnel SSH para acessar de outro computador, ou use um proxy privado com autenticação. Não exponha a porta diretamente à internet.
 
 A imagem final usa `scratch`: contém só o servidor Go, os arquivos da interface e o `rsync` com suas bibliotecas. Não inclui shell nem gerenciador de pacotes; use `docker compose logs panel` para diagnóstico.
 
 ### Experimentar no Windows sem NFS
 
-Com o Docker Desktop em modo Linux, configure `NFS_SOURCE` e `NFS_DESTINATION` no `.env` com duas pastas locais já existentes (por exemplo, `D:/Mídia/rsync-panel-demo/origem` e `D:/Mídia/rsync-panel-demo/destino`). Use `PRESERVE_OWNERSHIP=false` para não tentar reaplicar os IDs Unix apresentados pelo Windows. Ao trocar para os exports do OMV, volte para `PRESERVE_OWNERSHIP=true`. Rode `docker compose up --build` normalmente.
+Com o Docker Desktop em modo Linux, configure `NFS_SOURCE` e `NFS_DESTINATION` no `.env` com duas pastas locais já existentes (por exemplo, `D:/Mídia/rsync-panel-demo/origem` e `D:/Mídia/rsync-panel-demo/destino`). Rode `docker compose -f compose.local.yaml up --build` **em vez** do Compose principal. O arquivo local não usa NFS e desativa a preservação de UID/GID do Windows.
 
 ## Usar
 
