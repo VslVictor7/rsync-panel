@@ -5,7 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -26,7 +26,8 @@ func main() {
 	spec := flag.Bool("openapi", false, "escreve o documento OpenAPI em stdout e encerra")
 	flag.Parse()
 	if err := run(*spec); err != nil {
-		log.Fatal(err)
+		slog.Error("painel não pôde executar", "error", err)
+		os.Exit(1)
 	}
 }
 
@@ -43,13 +44,25 @@ func run(spec bool) error {
 	if runtime.GOOS != "linux" {
 		return errors.New("o painel roda em Linux; use o container Docker neste host")
 	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(env("LOG_LEVEL", "INFO"))); err != nil {
+		return fmt.Errorf("LOG_LEVEL: %w", err)
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level})))
 	rsyncPath, err := exec.LookPath("rsync")
 	if err != nil {
 		return err
 	}
-	preserveOwnership, err := strconv.ParseBool(env("PRESERVE_OWNERSHIP", "true"))
+	dirMode, err := destinationMode("DEST_DIR_MODE", "2770")
 	if err != nil {
-		return fmt.Errorf("PRESERVE_OWNERSHIP deve ser true ou false: %w", err)
+		return err
+	}
+	if dirMode&0700 != 0700 {
+		return errors.New("DEST_DIR_MODE deve dar ao dono leitura, escrita e acesso à pasta")
+	}
+	fileMode, err := destinationMode("DEST_FILE_MODE", "0660")
+	if err != nil {
+		return err
 	}
 
 	source, err := os.OpenRoot(env("SOURCE_DIR", "/data/source"))
@@ -81,7 +94,8 @@ func run(spec bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	service := transfer.New(ctx, source, destination, rsync.Runner{
-		Executable: rsyncPath, Source: source, Destination: destination, PreserveOwnership: preserveOwnership,
+		Executable: rsyncPath, Source: source, Destination: destination,
+		UID: os.Geteuid(), GID: os.Getegid(), DirMode: dirMode, FileMode: fileMode,
 	})
 	httpapi.Register(mux, service)
 	mux.Handle("GET /", http.FileServer(http.Dir(dist)))
@@ -101,7 +115,8 @@ func run(spec bool) error {
 	}
 	errs := make(chan error, 1)
 	go func() {
-		log.Printf("painel em %s", server.Addr)
+		slog.Info("Dashboard OK", "addr", server.Addr, "uid", os.Geteuid(), "gid", os.Getegid(),
+			"dir_mode", fmt.Sprintf("%04o", dirMode), "file_mode", fmt.Sprintf("%04o", fileMode))
 		errs <- server.ListenAndServe()
 	}()
 	select {
@@ -116,6 +131,15 @@ func run(spec bool) error {
 		}
 		return err
 	}
+}
+
+func destinationMode(name, fallback string) (uint32, error) {
+	value := env(name, fallback)
+	mode, err := strconv.ParseUint(value, 8, 12)
+	if err != nil || len(value) < 3 || len(value) > 4 {
+		return 0, fmt.Errorf("%s deve ser um modo octal de 3 ou 4 dígitos (ex.: %s)", name, fallback)
+	}
+	return uint32(mode), nil
 }
 
 func env(name, fallback string) string {

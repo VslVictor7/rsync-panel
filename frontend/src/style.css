@@ -25,7 +25,7 @@ code { overflow-wrap: anywhere; color: #254d6a; }
 [role='alert'] { color: #8d1717; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .explorer {
-  max-width: 68rem;
+  max-width: 76rem;
   margin: 0 auto;
   overflow: hidden;
   border: 1px solid #627e96;
@@ -100,8 +100,9 @@ input[type='checkbox'], input[type='radio'] { margin: 0; flex: 0 0 auto; }
   border-bottom: 1px solid #d3dee7;
   background: #f8fbfd;
 }
-.list-body { block-size: 15rem; overflow: auto; }
-.list-body > p { padding: .6rem .65rem; }
+.list-body { block-size: clamp(18rem, 44vh, 30rem); overflow: auto; }
+.list-body > p, .listing-error { padding: .6rem .65rem; }
+.listing-error button { margin-top: .4rem; }
 .entries { list-style: none; margin: 0; padding: .18rem .35rem; }
 .entry {
   display: flex;

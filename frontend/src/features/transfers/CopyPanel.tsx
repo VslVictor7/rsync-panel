@@ -1,17 +1,39 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { SubmitEvent } from 'react'
-import { getCurrentJobQueryKey, useCurrentJob, useStartCopy } from '../../generated/api'
+import { getCurrentJobQueryKey, useBrowse, useCurrentJob, useStartCopy } from '../../generated/api'
 import type { Request } from '../../generated/api'
 import { FolderPicker } from './FolderPicker'
 import { errorMessage } from './errorMessage'
 
+type Navigation = Pick<Request, 'mode' | 'source' | 'destination'>
+const navigationKey = 'rsync-panel.navigation'
+const initialNavigation: Navigation = { mode: 'folder', source: '.', destination: '.' }
+
+function restoreNavigation(): Navigation {
+  try {
+    const saved = localStorage.getItem(navigationKey)
+    if (saved) {
+      const data: Partial<Navigation> | null = JSON.parse(saved)
+      if (data && (data.mode === 'folder' || data.mode === 'files') &&
+        typeof data.source === 'string' && data.source &&
+        typeof data.destination === 'string' && data.destination) {
+        return { mode: data.mode, source: data.source, destination: data.destination }
+      }
+    }
+  } catch {
+    // Storage can be disabled or contain an invalid value.
+  }
+  return initialNavigation
+}
+
 export function CopyPanel() {
-  const [mode, setMode] = useState<Request['mode']>('folder')
-  const [source, setSource] = useState('.')
+  const [navigation, setNavigation] = useState(restoreNavigation)
+  const { mode, source, destination } = navigation
   const [files, setFiles] = useState<string[]>([])
-  const [destination, setDestination] = useState('.')
   const [newFolder, setNewFolder] = useState('')
+  const sourceListing = useBrowse({ side: 'source', path: source })
+  const destinationListing = useBrowse({ side: 'destination', path: destination })
   const queryClient = useQueryClient()
   const current = useCurrentJob({
     query: { refetchInterval: (query) => query.state.data?.job?.state === 'running' ? 1000 : 5000 },
@@ -28,10 +50,22 @@ export function CopyPanel() {
   const subfolder = mode === 'folder' ? sourceFolder : newFolder
   const target = ['Mídia', destination === '.' ? '' : destination, subfolder].filter(Boolean).join('/')
   const ready = mode === 'folder' ? source !== '.' : files.length > 0 && files.length <= 500
+  const canCopy = ready && sourceListing.isSuccess && destinationListing.isSuccess
+    && !current.isPending && !copy.isPending && job?.state !== 'running'
+
+  function remember(update: Partial<Navigation>) {
+    const next = { ...navigation, ...update }
+    setNavigation(next)
+    try {
+      localStorage.setItem(navigationKey, JSON.stringify(next))
+    } catch {
+      // Navigation still works when storage is unavailable.
+    }
+  }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!ready || copy.isPending || job?.state === 'running') return
+    if (!canCopy) return
     copy.mutate({
       data: { mode, source, destination, ...(mode === 'files' ? { files, newFolder } : {}) },
     })
@@ -43,11 +77,11 @@ export function CopyPanel() {
         <fieldset className="mode">
           <legend>Modo de cópia</legend>
           <label>
-            <input type="radio" name="mode" checked={mode === 'folder'} onChange={() => setMode('folder')} />
+            <input type="radio" name="mode" checked={mode === 'folder'} onChange={() => remember({ mode: 'folder' })} />
             Pasta inteira
           </label>
           <label>
-            <input type="radio" name="mode" checked={mode === 'files'} onChange={() => setMode('files')} />
+            <input type="radio" name="mode" checked={mode === 'files'} onChange={() => remember({ mode: 'files' })} />
             Arquivos selecionados
           </label>
           <p>
@@ -60,7 +94,8 @@ export function CopyPanel() {
           <FolderPicker
             side="source"
             path={source}
-            onNavigate={(next) => { setSource(next); setFiles([]) }}
+            listing={sourceListing}
+            onNavigate={(next) => { remember({ source: next }); setFiles([]) }}
             selection={mode === 'files' ? {
               files,
               toggle: (name) => setFiles((selected) => selected.includes(name)
@@ -74,7 +109,8 @@ export function CopyPanel() {
           <FolderPicker
             side="destination"
             path={destination}
-            onNavigate={setDestination}
+            listing={destinationListing}
+            onNavigate={(next) => remember({ destination: next })}
             footer={mode === 'files' ? (
               <label className="new-folder">
                 Criar subpasta ao copiar
@@ -94,7 +130,7 @@ export function CopyPanel() {
                 : 'Selecione o que copiar para ver o destino final.'}
             </p>
           </div>
-          <button className="primary" type="submit" disabled={!ready || current.isPending || copy.isPending || job?.state === 'running'}>
+          <button className="primary" type="submit" disabled={!canCopy}>
             {copy.isPending ? 'Iniciando…' : 'Copiar'}
           </button>
         </div>

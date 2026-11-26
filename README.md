@@ -4,9 +4,9 @@ Painel web para copiar pastas ou arquivos de `qbittorrent/downloads` para outros
 
 ## Rodar no Docker
 
-1. Use um **host Linux com Docker Engine e Compose que suportem `volume.subpath`** e consigam acessar `omv-nfs.santoslabs.org`. O Docker monta `omv-nfs.santoslabs.org:/export/media` diretamente; não precisa montar `/mnt/nfs` antes. A pasta `qbittorrent/downloads` já deve existir no export.
-2. Copie `.env.example` para `.env` e ajuste o UID/GID numérico usado no OMV. A conta precisa ler a origem e gravar no destino. O padrão é NFSv4; se a VM usa outra versão, confira `findmnt -no OPTIONS /mnt/nfs` e ajuste `NFS_VERSION`. Mantenha `PRESERVE_OWNERSHIP=true` para o NFS.
-3. Execute `docker compose up --build` (ou `make run`). Abra `http://127.0.0.1:8080`.
+1. Use um **host Linux com Docker Engine e Compose que suportem `volume.subpath`**. Configure o endereço e o caminho do export no `compose.yaml`. O Docker monta o NFS diretamente; não precisa montar `/mnt/nfs` antes. A pasta `qbittorrent/downloads` já deve existir no export.
+2. Copie `.env.example` para `.env` e ajuste o UID/GID numérico usado no OMV. A conta precisa ler a origem e gravar no destino. O padrão é NFSv4.1, que evita o problema de criação de temporários observado com NFSv4.0 e mergerfs neste ambiente. Se já houver um volume configurado para outra versão, configure um volume com nome novo para testar, sem apagar o anterior.
+3. Execute `docker compose up --build` (ou `make run`). Abra o endereço e a porta publicados no `compose.yaml`.
 
 A origem é montada **somente para leitura**. O destino abre na raiz do export para navegar livremente, exceto `qbittorrent`: esse caminho fica oculto na listagem, bloqueado na API e coberto por um mount somente leitura no container. O tráfego de cópia passa pelo host Docker; não é uma cópia interna do OMV.
 
@@ -18,29 +18,33 @@ curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:8080/api/folders?side
 
 O painel não tem login: deixe a porta em loopback e use um túnel SSH para acessar de outro computador, ou use um proxy privado com autenticação. Não exponha a porta diretamente à internet.
 
-A imagem final usa `scratch`: contém só o servidor Go, os arquivos da interface e o `rsync` com suas bibliotecas. Não inclui shell nem gerenciador de pacotes; use `docker compose logs panel` para diagnóstico.
+A imagem final usa `scratch`: contém só o servidor Go, os arquivos da interface e o `rsync` com suas bibliotecas. Não inclui shell nem gerenciador de pacotes. Use `docker compose logs -f panel` para ver requisições da API e acompanhar progresso, conclusão e falhas pelo `job_id`. O padrão é `LOG_LEVEL=INFO`; `LOG_LEVEL=DEBUG` inclui também as consultas automáticas de status bem-sucedidas.
 
 ### Experimentar no Windows sem NFS
 
-Com o Docker Desktop em modo Linux, configure `NFS_SOURCE` e `NFS_DESTINATION` no `.env` com duas pastas locais já existentes (por exemplo, `D:/Mídia/rsync-panel-demo/origem` e `D:/Mídia/rsync-panel-demo/destino`). Rode `docker compose -f compose.local.yaml up --build` **em vez** do Compose principal. O arquivo local não usa NFS e desativa a preservação de UID/GID do Windows.
+Com o Docker Desktop em modo Linux, configure `NFS_SOURCE` e `NFS_DESTINATION` no `.env` com duas pastas locais já existentes (por exemplo, `D:/Mídia/rsync-panel-demo/origem` e `D:/Mídia/rsync-panel-demo/destino`). Rode `docker compose -f compose.local.yaml up --build` **em vez** do Compose principal. Use `PUID=1000` e `PGID=1000` para a demonstração local. A verificação de permissões requer um filesystem que exponha modos e IDs POSIX ao container.
 
 ## Usar
 
 - **Pasta inteira:** abra a pasta que quer copiar. No destino, escolha a pasta pai. A cópia cria uma subpasta com o nome da origem. A raiz da origem não pode ser copiada inteira.
 - **Arquivos selecionados:** marque de 1 a 500 arquivos de uma mesma pasta. Use uma pasta existente como destino ou informe o nome de uma nova subpasta. O painel mostra o caminho final antes da confirmação.
+- O navegador lembra as pastas abertas e o modo de cópia. Não guarda arquivos marcados nem o nome da nova subpasta. Se uma pasta salva não existir mais, use **Voltar à raiz** naquele painel.
 - O painel recusa conflitos identificados antes de iniciar. Para uma pasta inteira, o diretório final deve ser novo; não há mesclagem. Arquivos selecionados são publicados sem substituir nomes existentes: o export de destino precisa permitir hard links dentro do diretório de destino. Esses links são para arquivos **temporários no destino**, nunca para a origem. A cópia ocupa espaço próprio.
 - Copie arquivos que já terminaram de baixar. Não altere a origem nem escreva manualmente na pasta nova enquanto ela estiver sendo copiada. Links simbólicos e arquivos especiais não são copiados.
 - Há uma cópia por vez. Se falhar, arquivos completos podem permanecer no destino; o painel não os apaga nem retoma a cópia automaticamente. Se o container for interrompido no meio de uma cópia de arquivos, pode ficar uma pasta oculta `.rsync-panel-*` no destino. Inspecione o destino antes de tentar novamente. O status da última cópia é mantido em memória até o servidor reiniciar.
 
 ### UID, GID e permissões
 
-O adaptador pede ao `rsync` para preservar proprietário, grupo, modo e data de modificação. O servidor NFS precisa permitir esses atributos para a identidade configurada; `--numeric-ids` não eleva privilégios. O caso mais simples é que os arquivos pertençam ao mesmo `PUID`/`PGID` usados no container. Se os arquivos tiverem proprietários diferentes ou o export mapear IDs, uma cópia pode falhar ao ajustar os atributos. ACLs e atributos estendidos não são copiados.
+Os novos itens pertencem ao UID/GID com que o painel roda (`PUID`/`PGID` no Compose, padrão `101000:101000` no NFS). `DEST_DIR_MODE` (padrão `2770`) vale para **toda pasta nova**; `DEST_FILE_MODE` (padrão `0660`), para **todo arquivo copiado**. Use modos octais de três ou quatro dígitos. O modo de diretório deve permitir leitura, escrita e acesso ao dono, para que o painel possa copiar e verificar seu conteúdo.
+
+Essas opções substituem `PRESERVE_OWNERSHIP`: os modos e IDs da origem não são replicados. O painel preserva a data de modificação dos itens copiados, não copia ACLs ou atributos estendidos e não altera os modos ou proprietários de pastas já existentes. Se o NFS não aplicar os atributos configurados, o painel não marca o trabalho como concluído.
 
 Para conferir no OMV, copie um arquivo pequeno para uma subpasta nova pelo painel. Defina `origem` e `copia` com os caminhos e execute no host Linux:
 
 ```sh
 cmp -- "$origem" "$copia" &&
-  test "$(stat -c '%u:%g:%a' -- "$origem")" = "$(stat -c '%u:%g:%a' -- "$copia")"
+  test "$(stat -c '%u:%g:%a' -- "$copia")" = '101000:101000:660' &&
+  test "$(stat -c '%u:%g:%a' -- "$(dirname -- "$copia")")" = '101000:101000:2770'
 ```
 
 Repita o pedido para o mesmo arquivo: o painel deve informar o conflito e manter o original e a cópia intactos.

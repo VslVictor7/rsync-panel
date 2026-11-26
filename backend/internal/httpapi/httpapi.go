@@ -3,8 +3,9 @@ package httpapi
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"homelab/rsync-panel/internal/transfer"
 
@@ -35,6 +36,7 @@ type jobOutput struct {
 
 func Register(mux *http.ServeMux, service *transfer.Service) huma.API {
 	api := humago.New(mux, huma.DefaultConfig("Painel rsync", "0.1.0"))
+	api.UseMiddleware(logRequest)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "browse", Method: http.MethodGet, Path: "/api/folders",
@@ -72,6 +74,23 @@ func Register(mux *http.ServeMux, service *transfer.Service) huma.API {
 	return api
 }
 
+func logRequest(ctx huma.Context, next func(huma.Context)) {
+	start := time.Now()
+	next(ctx)
+	status := ctx.Status()
+	level := slog.LevelInfo
+	switch {
+	case status >= 500:
+		level = slog.LevelError
+	case status >= 400:
+		level = slog.LevelWarn
+	case ctx.Operation().OperationID == "currentJob":
+		level = slog.LevelDebug
+	}
+	slog.Log(ctx.Context(), level, "requisição HTTP", "method", ctx.Method(), "route", ctx.Operation().Path,
+		"status", status, "duration_ms", time.Since(start).Milliseconds())
+}
+
 func problem(err error) error {
 	switch {
 	case errors.Is(err, transfer.ErrInvalid):
@@ -81,7 +100,7 @@ func problem(err error) error {
 	case errors.Is(err, transfer.ErrConflict):
 		return huma.Error409Conflict(err.Error())
 	default:
-		log.Printf("sistema de arquivos: %v", err)
+		slog.Error("erro no sistema de arquivos", "error", err)
 		return huma.Error500InternalServerError("não foi possível acessar o sistema de arquivos; consulte os logs do servidor")
 	}
 }

@@ -1,18 +1,19 @@
-import { useBrowse } from '../../generated/api'
+import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { BrowseParams } from '../../generated/api'
+import type { BrowseParams, ErrorModel, FoldersOutputBody } from '../../generated/api'
 import { errorMessage } from './errorMessage'
 
 interface Props {
   side: BrowseParams['side']
   path: string
+  listing: Pick<UseQueryResult<FoldersOutputBody, ErrorModel>, 'data' | 'error' | 'isPending' | 'isFetching' | 'refetch'>
   onNavigate: (path: string) => void
   selection?: { files: string[]; toggle: (name: string) => void }
   footer: ReactNode
 }
 
-export function FolderPicker({ side, path, onNavigate, selection, footer }: Props) {
-  const { data, error, isPending, isFetching, refetch } = useBrowse({ side, path })
+export function FolderPicker({ side, path, listing, onNavigate, selection, footer }: Props) {
+  const { data, error, isPending, isFetching, refetch } = listing
   const entries = data?.entries
     .filter((entry) => side === 'source' || entry.kind === 'folder')
     .sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder'))
@@ -49,7 +50,12 @@ export function FolderPicker({ side, path, onNavigate, selection, footer }: Prop
       <div className="list-heading" aria-hidden="true">Nome</div>
       <div className="list-body">
         {isPending && <p role="status">Carregando pasta…</p>}
-        {error && <p role="alert">{errorMessage(error)}</p>}
+        {error && (
+          <div className="listing-error">
+            <p role="alert">{errorMessage(error)}</p>
+            {path !== '.' && <button type="button" onClick={() => onNavigate('.')}>Voltar à raiz</button>}
+          </div>
+        )}
         {entries?.length === 0 && <p>{isSource ? 'Esta pasta está vazia.' : 'Não há subpastas neste local.'}</p>}
         {!!entries?.length && (
           <ul className="entries" aria-label={`Conteúdo: ${title}`}>

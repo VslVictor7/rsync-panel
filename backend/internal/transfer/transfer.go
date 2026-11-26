@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -180,18 +182,34 @@ func (s *Service) Start(req Request) (Job, error) {
 	job := Job{ID: rand.Text(), State: "running", Destination: task.Destination}
 	current := job
 	s.job = &current
+	logger := slog.With("job_id", job.ID)
+	logger.Info("cópia iniciada", "mode", req.Mode, "source", task.Source,
+		"destination", task.Destination, "selected_files", len(task.Files))
 	s.wg.Go(func() {
+		start := time.Now()
+		lastLog := time.Time{}
 		err := s.copier.Copy(s.ctx, task, func(percent int) {
 			s.mu.Lock()
-			defer s.mu.Unlock()
 			current.Progress = max(current.Progress, min(percent, 99))
+			now := time.Now()
+			logProgress := now.Sub(lastLog) >= 5*time.Second
+			if logProgress {
+				lastLog = now
+			}
+			progress := current.Progress
+			s.mu.Unlock()
+			if logProgress {
+				logger.Info("progresso da cópia", "progress", progress)
+			}
 		})
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err != nil {
 			current.State, current.Error = "failed", err.Error()
+			logger.Error("cópia falhou", "duration_ms", time.Since(start).Milliseconds(), "error", err)
 		} else {
 			current.State, current.Progress = "succeeded", 100
+			logger.Info("cópia concluída", "duration_ms", time.Since(start).Milliseconds())
 		}
 	})
 	return job, nil

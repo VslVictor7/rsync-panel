@@ -22,7 +22,8 @@ import (
 type Runner struct {
 	Executable          string
 	Source, Destination *os.Root
-	PreserveOwnership   bool
+	UID, GID            int
+	DirMode, FileMode   uint32
 }
 
 func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)) error {
@@ -33,12 +34,7 @@ func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)
 	defer src.Close()
 
 	if task.CreateDir {
-		mode := fs.FileMode(0755)
-		if task.Folder {
-			// Until rsync applies the original mode, only this account can write here.
-			mode = 0700
-		}
-		if err := r.Destination.Mkdir(task.Destination, mode); err != nil {
+		if err := r.Destination.Mkdir(task.Destination, 0700); err != nil {
 			return fmt.Errorf("criar pasta de destino: %w", err)
 		}
 	}
@@ -48,7 +44,22 @@ func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)
 	}
 	defer dest.Close()
 	if task.Folder {
-		return r.run(ctx, src, dest, nil, progress)
+		if err := r.run(ctx, src, dest, nil, progress); err != nil {
+			return err
+		}
+		return fs.WalkDir(dest.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			return r.checkMetadata(info, path.Join(task.Destination, name))
+		})
 	}
 
 	// Stage files on the destination export. Link publishes each finished file
@@ -61,7 +72,61 @@ func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)
 	if cleanup := dest.RemoveAll(scratch); cleanup != nil {
 		err = errors.Join(err, fmt.Errorf("remover pasta temporária %s: %w", scratch, cleanup))
 	}
+	if err == nil && task.CreateDir {
+		err = r.finishDirectory(dest, task.Destination)
+	}
 	return err
+}
+
+func (r Runner) finishDirectory(dest *os.Root, name string) error {
+	dir, err := dest.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	_, gid, _ := fileAttributes(info)
+	if gid != r.GID {
+		if err := dir.Chown(-1, r.GID); err != nil {
+			return fmt.Errorf("ajustar grupo de %s: %w", name, err)
+		}
+	}
+	mode := fs.FileMode(r.DirMode & 0777)
+	if r.DirMode&04000 != 0 {
+		mode |= fs.ModeSetuid
+	}
+	if r.DirMode&02000 != 0 {
+		mode |= fs.ModeSetgid
+	}
+	if r.DirMode&01000 != 0 {
+		mode |= fs.ModeSticky
+	}
+	if err := dir.Chmod(mode); err != nil {
+		return fmt.Errorf("ajustar modo de %s: %w", name, err)
+	}
+	info, err = dir.Stat()
+	if err != nil {
+		return err
+	}
+	return r.checkMetadata(info, name)
+}
+
+func (r Runner) checkMetadata(info fs.FileInfo, name string) error {
+	want := r.FileMode
+	if info.IsDir() {
+		want = r.DirMode
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("tipo inesperado no destino: %s", name)
+	}
+	uid, gid, mode := fileAttributes(info)
+	if uid != r.UID || gid != r.GID || mode != want {
+		return fmt.Errorf("atributos de %s: esperado %d:%d %04o, encontrado %d:%d %04o",
+			name, r.UID, r.GID, want, uid, gid, mode)
+	}
+	return nil
 }
 
 func (r Runner) copyFiles(ctx context.Context, src, dest *os.Root, scratch string, files []string, progress func(int)) error {
@@ -79,12 +144,21 @@ func (r Runner) copyFiles(ctx context.Context, src, dest *os.Root, scratch strin
 		if err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("arquivo não copiado: %s", name)
 		}
+		if err := r.checkMetadata(info, name); err != nil {
+			return err
+		}
+	}
+	for _, name := range files {
+		staged := path.Join(scratch, name)
 		if err := dest.Link(staged, name); err != nil {
 			return fmt.Errorf("publicar %s sem sobrescrever: %w", name, err)
 		}
-		info, err = dest.Lstat(name)
+		info, err := dest.Lstat(name)
 		if err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("publicação não resultou em um arquivo regular: %s", name)
+		}
+		if err := r.checkMetadata(info, name); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -107,11 +181,8 @@ func (r Runner) run(ctx context.Context, source, destination *os.Root, names []s
 	args := []string{
 		"--archive", "--no-links", "--no-devices", "--no-specials",
 		"--ignore-existing", "--no-inc-recursive", "--info=progress2,name0,skip1", "--outbuf=L",
-	}
-	if r.PreserveOwnership {
-		args = append(args, "--numeric-ids", "--super")
-	} else {
-		args = append(args, "--no-owner", "--no-group")
+		"--no-owner", "--numeric-ids", fmt.Sprintf("--groupmap=*:%d", r.GID),
+		fmt.Sprintf("--chmod=D%04o,F%04o", r.DirMode, r.FileMode),
 	}
 	if names == nil {
 		args = append(args, "--", from)

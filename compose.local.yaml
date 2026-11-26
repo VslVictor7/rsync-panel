@@ -1,14 +1,16 @@
 name: rsync-local
 services:
   panel:
-    build: .
+    image: victorvsl7/rsync-panel:latest
     init: true
     user: "${PUID:-1000}:${PGID:-1000}"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      PRESERVE_OWNERSHIP: "false"
+      DEST_DIR_MODE: "${DEST_DIR_MODE:-2770}"
+      DEST_FILE_MODE: "${DEST_FILE_MODE:-0660}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
     ports:
       - "${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8080}:8080"
     volumes:

@@ -1,13 +1,15 @@
 services:
   panel:
-    build: .
+    image: victorvsl7/rsync-panel:latest
     init: true
-    user: "${PUID:-1000}:${PGID:-1000}"
+    user: "${PUID:-101000}:${PGID:-101000}"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      PRESERVE_OWNERSHIP: "${PRESERVE_OWNERSHIP:-true}"
+      DEST_DIR_MODE: "${DEST_DIR_MODE:-2770}"
+      DEST_FILE_MODE: "${DEST_FILE_MODE:-0660}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
     ports:
       - "8089:8080"
     volumes:
@@ -37,5 +39,5 @@ volumes:
     driver: local
     driver_opts:
       type: nfs
-      o: "addr=endereco-do-omv,nfsvers=${NFS_VERSION:-4},rw,hard"
+      o: "addr=endereco-do-omv,nfsvers=${NFS_VERSION:-4.1},rw,hard"
       device: ":/algum-export-aqui"
