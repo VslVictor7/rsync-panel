@@ -93,12 +93,29 @@ input[type='checkbox'], input[type='radio'] { margin: 0; flex: 0 0 auto; }
 }
 .breadcrumb [aria-current] { font-weight: 600; padding: 0 .15rem; }
 .crumb-divider { color: #49697e; margin: 0 .25rem; }
+.pane-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  padding: .42rem .5rem;
+  border-bottom: 1px solid #d3dee7;
+  background: #eef4f9;
+}
+.pane-search input {
+  flex: 1 1 10rem;
+  min-width: 0;
+  border: 1px solid #8099ac;
+  border-radius: 2px;
+  padding: .2rem .4rem;
+}
+.pane-search button { padding: .2rem .5rem; font-size: .9rem; }
 .list-heading {
   padding: .24rem .65rem;
   color: #405c72;
   font-size: .85rem;
   border-bottom: 1px solid #d3dee7;
   background: #f8fbfd;
+  overflow-wrap: anywhere;
 }
 .list-body { block-size: clamp(18rem, 44vh, 30rem); overflow: auto; }
 .list-body > p, .listing-error { padding: .6rem .65rem; }
@@ -117,6 +134,7 @@ input[type='checkbox'], input[type='radio'] { margin: 0; flex: 0 0 auto; }
   text-align: start;
   overflow-wrap: anywhere;
 }
+.result-path { display: block; color: #405c72; }
 label.entry { cursor: pointer; }
 label.entry:hover, .entry[data-selected='true'] {
   background: #e2f2ff;

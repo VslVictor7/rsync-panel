@@ -72,7 +72,7 @@ export function CopyPanel() {
   }
 
   return (
-    <form onSubmit={submit}>
+    <>
       <div className="workspace">
         <fieldset className="mode">
           <legend>Modo de cópia</legend>
@@ -92,10 +92,16 @@ export function CopyPanel() {
         </fieldset>
         <div className="pickers">
           <FolderPicker
+            key={`source:${source}`}
             side="source"
             path={source}
             listing={sourceListing}
-            onNavigate={(next) => { remember({ source: next }); setFiles([]) }}
+            onNavigate={(next) => {
+              if (next !== source) {
+                remember({ source: next })
+                setFiles([])
+              }
+            }}
             selection={mode === 'files' ? {
               files,
               toggle: (name) => setFiles((selected) => selected.includes(name)
@@ -107,6 +113,7 @@ export function CopyPanel() {
               : <><strong>{files.length} {files.length === 1 ? 'arquivo marcado' : 'arquivos marcados'}</strong> · até 500 por cópia</>}
           />
           <FolderPicker
+            key={`destination:${destination}`}
             side="destination"
             path={destination}
             listing={destinationListing}
@@ -121,7 +128,7 @@ export function CopyPanel() {
         </div>
       </div>
       <footer className="copy-footer">
-        <div className="copy-action">
+        <form className="copy-action" onSubmit={submit}>
           <div className="copy-summary">
             <strong>Resumo da cópia</strong>
             <p>
@@ -133,7 +140,7 @@ export function CopyPanel() {
           <button className="primary" type="submit" disabled={!canCopy}>
             {copy.isPending ? 'Iniciando…' : 'Copiar'}
           </button>
-        </div>
+        </form>
         {copy.error && <p role="alert">{errorMessage(copy.error)}</p>}
         <section className="copy-status" aria-label="Estado da cópia">
           {current.error && <p role="alert">Não foi possível consultar o status: {errorMessage(current.error)}</p>}
@@ -157,6 +164,6 @@ export function CopyPanel() {
           ) : !current.isPending && !current.error && <p>Pronto. Nenhuma cópia nesta sessão.</p>}
         </section>
       </footer>
-    </form>
+    </>
   )
 }

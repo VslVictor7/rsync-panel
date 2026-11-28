@@ -1,5 +1,7 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState } from 'react'
+import type { ReactNode, SubmitEvent } from 'react'
+import { useSearch } from '../../generated/api'
 import type { BrowseParams, ErrorModel, FoldersOutputBody } from '../../generated/api'
 import { errorMessage } from './errorMessage'
 
@@ -14,14 +16,44 @@ interface Props {
 
 export function FolderPicker({ side, path, listing, onNavigate, selection, footer }: Props) {
   const { data, error, isPending, isFetching, refetch } = listing
+  const [filter, setFilter] = useState('')
+  const [submitted, setSubmitted] = useState<string | null>(null)
+  const term = filter.trim()
+  const foldedTerm = term.toLowerCase()
+  const search = useSearch({ side, path, q: submitted ?? '' }, {
+    query: {
+      enabled: submitted !== null,
+      retry: false,
+      retryOnMount: false,
+      refetchOnMount: false,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    },
+  })
+  const canSearch = [...term].length >= 3 && !search.isFetching
   const entries = data?.entries
-    .filter((entry) => side === 'source' || entry.kind === 'folder')
+    .filter((entry) => entry.name.toLowerCase().includes(foldedTerm))
     .sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder'))
   const isSource = side === 'source'
   const title = isSource ? 'Origem' : 'Destino'
   const root = isSource ? 'Downloads' : 'Mídia'
   const parts = path === '.' ? [] : path.split('/')
   const crumbs = [root, ...parts]
+
+  function submitSearch(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canSearch) return
+    if (term === submitted) {
+      void search.refetch()
+    } else {
+      setSubmitted(term)
+    }
+  }
+
+  function clearSearch() {
+    setFilter('')
+    setSubmitted(null)
+  }
 
   return (
     <section className="folder-picker" aria-labelledby={`${side}-title`}>
@@ -47,44 +79,98 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
           </span>
         ))}
       </nav>
-      <div className="list-heading" aria-hidden="true">Nome</div>
+      <form className="pane-search" aria-label={`Pesquisar: ${title}`} onSubmit={submitSearch}>
+        <input
+          type="search"
+          aria-label={`Pesquisar nesta pasta: ${title}`}
+          placeholder="Pesquisar nesta pasta"
+          maxLength={120}
+          value={filter}
+          onChange={(event) => {
+            setFilter(event.target.value)
+            setSubmitted(null)
+          }}
+        />
+        <button type="submit" disabled={!canSearch} title="Digite pelo menos 3 caracteres">
+          Buscar em subpastas
+        </button>
+        {submitted !== null && <button type="button" onClick={clearSearch}>Voltar à lista</button>}
+      </form>
+      <div className="list-heading">{submitted === null ? 'Nome' : `Resultados para “${submitted}”`}</div>
       <div className="list-body">
-        {isPending && <p role="status">Carregando pasta…</p>}
-        {error && (
-          <div className="listing-error">
-            <p role="alert">{errorMessage(error)}</p>
-            {path !== '.' && <button type="button" onClick={() => onNavigate('.')}>Voltar à raiz</button>}
-          </div>
-        )}
-        {entries?.length === 0 && <p>{isSource ? 'Esta pasta está vazia.' : 'Não há subpastas neste local.'}</p>}
-        {!!entries?.length && (
-          <ul className="entries" aria-label={`Conteúdo: ${title}`}>
-            {entries.map(({ name, kind }) => (
-              <li key={name}>
-                {kind === 'folder' ? (
-                  <button className="entry" type="button" onClick={() => onNavigate(path === '.' ? name : `${path}/${name}`)}>
-                    <span className="item-icon folder-icon" aria-hidden="true" />
-                    {name}
-                  </button>
-                ) : selection ? (
-                  <label className="entry" data-selected={selection.files.includes(name)}>
-                    <input
-                      type="checkbox"
-                      checked={selection.files.includes(name)}
-                      onChange={() => selection.toggle(name)}
-                    />
-                    <span className="item-icon file-icon" aria-hidden="true" />
-                    {name}
-                  </label>
-                ) : (
-                  <span className="entry">
-                    <span className="item-icon file-icon" aria-hidden="true" />
-                    {name}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
+        {submitted !== null ? (
+          <>
+            {search.isFetching && <p role="status">Buscando na pasta e nas subpastas…</p>}
+            {search.error && <p role="alert">{errorMessage(search.error)}</p>}
+            {search.data?.truncated && (
+              <p role="status">Busca parcial. Abra uma pasta mais específica ou refine o termo.</p>
+            )}
+            {search.data?.entries.length === 0 && <p>Nenhum resultado encontrado.</p>}
+            {!!search.data?.entries.length && (
+              <ul className="entries" aria-label={`Resultados: ${title}`}>
+                {search.data.entries.map((entry) => (
+                  <li key={entry.path}>
+                    <button
+                      className="entry"
+                      type="button"
+                      title={entry.kind === 'file' ? 'Abrir a pasta do arquivo' : 'Abrir a pasta'}
+                      onClick={() => {
+                        const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf('/'))) || '.'
+                        clearSearch()
+                        onNavigate(entry.kind === 'folder' ? entry.path : parent)
+                      }}
+                    >
+                      <span className={`item-icon ${entry.kind === 'folder' ? 'folder-icon' : 'file-icon'}`} aria-hidden="true" />
+                      <span>
+                        {entry.name}
+                        <small className="result-path">{entry.path}</small>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          <>
+            {isPending && <p role="status">Carregando pasta…</p>}
+            {error && (
+              <div className="listing-error">
+                <p role="alert">{errorMessage(error)}</p>
+                {path !== '.' && <button type="button" onClick={() => onNavigate('.')}>Voltar à raiz</button>}
+              </div>
+            )}
+            {entries?.length === 0 && <p>{term ? 'Nenhum item corresponde à pesquisa nesta pasta.' : 'Esta pasta está vazia.'}</p>}
+            {!!entries?.length && (
+              <ul className="entries" aria-label={`Conteúdo: ${title}`}>
+                {entries.map(({ name, kind }) => (
+                  <li key={name}>
+                    {kind === 'folder' ? (
+                      <button className="entry" type="button" onClick={() => onNavigate(path === '.' ? name : `${path}/${name}`)}>
+                        <span className="item-icon folder-icon" aria-hidden="true" />
+                        {name}
+                      </button>
+                    ) : selection ? (
+                      <label className="entry" data-selected={selection.files.includes(name)}>
+                        <input
+                          type="checkbox"
+                          checked={selection.files.includes(name)}
+                          onChange={() => selection.toggle(name)}
+                        />
+                        <span className="item-icon file-icon" aria-hidden="true" />
+                        {name}
+                      </label>
+                    ) : (
+                      <span className="entry">
+                        <span className="item-icon file-icon" aria-hidden="true" />
+                        {name}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         )}
       </div>
       <div className="pane-footer">{footer}</div>

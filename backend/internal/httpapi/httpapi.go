@@ -24,6 +24,14 @@ type foldersOutput struct {
 	}
 }
 
+type searchInput struct {
+	Side string `query:"side" required:"true" enum:"source,destination"`
+	Path string `query:"path" default:"."`
+	Q    string `query:"q" required:"true" minLength:"3" maxLength:"120" doc:"Trecho do nome da pasta ou do arquivo."`
+}
+
+type searchOutput struct{ Body transfer.SearchResult }
+
 type copyInput struct{ Body transfer.Request }
 
 type copyOutput struct{ Body transfer.Job }
@@ -49,6 +57,18 @@ func Register(mux *http.ServeMux, service *transfer.Service) huma.API {
 		out := &foldersOutput{}
 		out.Body.Entries = entries
 		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "search", Method: http.MethodGet, Path: "/api/search",
+		Summary: "Busca pastas e arquivos incluindo subpastas",
+		Errors:  []int{400, 404, 429, 500},
+	}, func(ctx context.Context, in *searchInput) (*searchOutput, error) {
+		result, err := service.Search(ctx, in.Side, in.Path, in.Q)
+		if err != nil {
+			return nil, problem(err)
+		}
+		return &searchOutput{Body: result}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -99,6 +119,8 @@ func problem(err error) error {
 		return huma.Error404NotFound(err.Error())
 	case errors.Is(err, transfer.ErrConflict):
 		return huma.Error409Conflict(err.Error())
+	case errors.Is(err, transfer.ErrSearchBusy):
+		return huma.Error429TooManyRequests(err.Error())
 	default:
 		slog.Error("erro no sistema de arquivos", "error", err)
 		return huma.Error500InternalServerError("não foi possível acessar o sistema de arquivos; consulte os logs do servidor")

@@ -153,6 +153,30 @@ export interface Request {
   source: string;
 }
 
+export type SearchEntryKind = typeof SearchEntryKind[keyof typeof SearchEntryKind];
+
+
+export const SearchEntryKind = {
+  folder: 'folder',
+  file: 'file',
+} as const;
+
+export interface SearchEntry {
+  kind: SearchEntryKind;
+  name: string;
+  /** Caminho relativo à raiz do painel. */
+  path: string;
+}
+
+export interface SearchResult {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** @maxItems 50 */
+  entries: SearchEntry[];
+  /** A busca não pôde examinar todo o conteúdo. */
+  truncated: boolean;
+}
+
 export type BrowseParams = {
   side: BrowseSide;
   path?: string;
@@ -162,6 +186,25 @@ export type BrowseSide = typeof BrowseSide[keyof typeof BrowseSide];
 
 
 export const BrowseSide = {
+  source: 'source',
+  destination: 'destination',
+} as const;
+
+export type SearchParams = {
+  side: SearchSide;
+  path?: string;
+  /**
+   * Trecho do nome da pasta ou do arquivo.
+   * @minLength 3
+   * @maxLength 120
+   */
+  q: string;
+};
+
+export type SearchSide = typeof SearchSide[keyof typeof SearchSide];
+
+
+export const SearchSide = {
   source: 'source',
   destination: 'destination',
 } as const;
@@ -513,6 +556,128 @@ export function useCurrentJob<TData = Awaited<ReturnType<typeof currentJob>>, TE
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getCurrentJobQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSearchUrl = (params: SearchParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/search?${stringifiedParams}` : `/api/search`
+}
+
+/**
+ * @summary Busca pastas e arquivos incluindo subpastas
+ */
+export const search = async (params: SearchParams, options?: RequestInit): Promise<SearchResult> => {
+
+  const res = await fetch(getSearchUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+  if (!res.ok) {
+
+    const err: globalThis.Error & {info?: SearchResult, status?: number} = new globalThis.Error();
+    const data : SearchResult = body ? JSON.parse(body) : {}
+    err.info = data;
+    err.status = res.status;
+    throw err;
+  }
+  const data: SearchResult = body ? JSON.parse(body) : {}
+  return data
+}
+
+
+
+
+
+export const getSearchQueryKey = (params?: SearchParams,) => {
+    return [
+    `/api/search`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getSearchQueryOptions = <TData = Awaited<ReturnType<typeof search>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(params: SearchParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof search>>, TError, TData>>, fetch?: RequestInit}
+) => {
+
+const {query: queryOptions, fetch: fetchOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSearchQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof search>>> = ({ signal }) => search(params, { signal, ...fetchOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof search>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SearchQueryResult = NonNullable<Awaited<ReturnType<typeof search>>>
+export type SearchQueryError = globalThis.Error & { info?: ErrorModel; status?: number }
+
+
+/** @summary Busca pastas e arquivos incluindo subpastas */
+export function useSearch<TData = Awaited<ReturnType<typeof search>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+ params: SearchParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof search>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof search>>,
+          TError,
+          Awaited<ReturnType<typeof search>>
+        > , 'initialData'
+      >, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Busca pastas e arquivos incluindo subpastas */
+export function useSearch<TData = Awaited<ReturnType<typeof search>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+ params: SearchParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof search>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof search>>,
+          TError,
+          Awaited<ReturnType<typeof search>>
+        > , 'initialData'
+      >, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Busca pastas e arquivos incluindo subpastas */
+export function useSearch<TData = Awaited<ReturnType<typeof search>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+ params: SearchParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof search>>, TError, TData>>, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Busca pastas e arquivos incluindo subpastas */
+export function useSearch<TData = Awaited<ReturnType<typeof search>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+ params: SearchParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof search>>, TError, TData>>, fetch?: RequestInit}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSearchQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

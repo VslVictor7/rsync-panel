@@ -61,6 +61,7 @@ type Service struct {
 	source, destination *os.Root
 	copier              Copier
 	mu                  sync.Mutex
+	searchMu            sync.Mutex
 	job                 *Job
 	wg                  sync.WaitGroup
 }
@@ -117,17 +118,38 @@ func checkDestination(name string) error {
 	return nil
 }
 
-func (s *Service) Browse(side, dir string) ([]Entry, error) {
-	root := s.source
+func (s *Service) browseRoot(side, dir string) (*os.Root, error) {
 	switch side {
 	case "source":
+		return s.source, nil
 	case "destination":
-		root = s.destination
 		if err := checkDestination(dir); err != nil {
 			return nil, err
 		}
+		return s.destination, nil
 	default:
 		return nil, ErrInvalid
+	}
+}
+
+func browsableKind(side, dir string, item fs.DirEntry) string {
+	if !validName(item.Name()) || (side == "destination" && dir == "." && reservedDestination(item.Name())) {
+		return ""
+	}
+	switch {
+	case item.IsDir():
+		return "folder"
+	case item.Type().IsRegular():
+		return "file"
+	default:
+		return ""
+	}
+}
+
+func (s *Service) Browse(side, dir string) ([]Entry, error) {
+	root, err := s.browseRoot(side, dir)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateDir(root, dir); err != nil {
 		return nil, err
@@ -138,14 +160,8 @@ func (s *Service) Browse(side, dir string) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, len(items))
 	for _, item := range items {
-		if !validName(item.Name()) || (side == "destination" && dir == "." && reservedDestination(item.Name())) {
-			continue
-		}
-		switch {
-		case item.IsDir():
-			out = append(out, Entry{item.Name(), "folder"})
-		case item.Type().IsRegular():
-			out = append(out, Entry{item.Name(), "file"})
+		if kind := browsableKind(side, dir, item); kind != "" {
+			out = append(out, Entry{item.Name(), kind})
 		}
 	}
 	return out, nil

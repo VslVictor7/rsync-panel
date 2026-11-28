@@ -10,10 +10,10 @@ Painel web para copiar pastas ou arquivos de `qbittorrent/downloads` para outros
 
 A origem é montada **somente para leitura**. O destino abre na raiz do export para navegar livremente, exceto `qbittorrent`: esse caminho fica oculto na listagem, bloqueado na API e coberto por um mount somente leitura no container. O tráfego de cópia passa pelo host Docker; não é uma cópia interna do OMV.
 
-Para conferir o bloqueio sem copiar nada, execute no host do painel (deve retornar `400`):
+Para conferir se a busca bloqueia a pasta reservada, execute no host do painel:
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:8080/api/folders?side=destination&path=qbittorrent/downloads'
+test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:8089/api/search?side=destination&path=qbittorrent&q=downloads')" = 400
 ```
 
 O painel não tem login: deixe a porta em loopback e use um túnel SSH para acessar de outro computador, ou use um proxy privado com autenticação. Não exponha a porta diretamente à internet.
@@ -26,6 +26,7 @@ Com o Docker Desktop em modo Linux, configure `NFS_SOURCE` e `NFS_DESTINATION` n
 
 ## Usar
 
+- **Pesquisar:** o campo em cada painel filtra a pasta aberta. Use **Buscar em subpastas** com pelo menos três caracteres para pesquisar pastas e arquivos pelo nome; o painel indica quando a busca atingiu um limite e devolveu resultados parciais.
 - **Pasta inteira:** abra a pasta que quer copiar. No destino, escolha a pasta pai. A cópia cria uma subpasta com o nome da origem. A raiz da origem não pode ser copiada inteira.
 - **Arquivos selecionados:** marque de 1 a 500 arquivos de uma mesma pasta. Use uma pasta existente como destino ou informe o nome de uma nova subpasta. O painel mostra o caminho final antes da confirmação.
 - O navegador lembra as pastas abertas e o modo de cópia. Não guarda arquivos marcados nem o nome da nova subpasta. Se uma pasta salva não existir mais, use **Voltar à raiz** naquele painel.
