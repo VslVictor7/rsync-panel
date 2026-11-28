@@ -110,10 +110,18 @@ export const JobState = {
 export interface Job {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /** Quantidade de pastas concluídas no início da lista; omitida quando zero. */
+  completedFolders?: number;
   destination: string;
   error?: string;
+  /**
+     * Pastas selecionadas, na ordem de cópia.
+     * @nullable
+     */
+  folders?: string[] | null;
   id: string;
   /**
+     * Progresso da cópia ou da pasta atual em um lote.
      * @minimum 0
      * @maximum 100
      */
@@ -132,6 +140,7 @@ export type RequestMode = typeof RequestMode[keyof typeof RequestMode];
 
 export const RequestMode = {
   folder: 'folder',
+  folders: 'folders',
   files: 'files',
 } as const;
 
@@ -146,6 +155,12 @@ export interface Request {
      * @nullable
      */
   files?: string[] | null;
+  /**
+     * Nomes das pastas diretamente dentro da origem, no modo folders.
+     * @maxItems 500
+     * @nullable
+     */
+  folders?: string[] | null;
   mode: RequestMode;
   /** Subpasta opcional no modo files. */
   newFolder?: string;

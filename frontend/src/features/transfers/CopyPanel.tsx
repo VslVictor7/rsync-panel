@@ -6,19 +6,21 @@ import type { Request } from '../../generated/api'
 import { FolderPicker } from './FolderPicker'
 import { errorMessage } from './errorMessage'
 
-type Navigation = Pick<Request, 'mode' | 'source' | 'destination'>
+type CopyMode = Exclude<Request['mode'], 'folder'>
+type Navigation = Pick<Request, 'source' | 'destination'> & { mode: CopyMode }
+const noSelection: Record<CopyMode, string[]> = { folders: [], files: [] }
 const navigationKey = 'rsync-panel.navigation'
-const initialNavigation: Navigation = { mode: 'folder', source: '.', destination: '.' }
+const initialNavigation: Navigation = { mode: 'folders', source: '.', destination: '.' }
 
 function restoreNavigation(): Navigation {
   try {
     const saved = localStorage.getItem(navigationKey)
     if (saved) {
-      const data: Partial<Navigation> | null = JSON.parse(saved)
-      if (data && (data.mode === 'folder' || data.mode === 'files') &&
+      const data: Partial<Request> | null = JSON.parse(saved)
+      if (data && (data.mode === 'folder' || data.mode === 'folders' || data.mode === 'files') &&
         typeof data.source === 'string' && data.source &&
         typeof data.destination === 'string' && data.destination) {
-        return { mode: data.mode, source: data.source, destination: data.destination }
+        return { mode: data.mode === 'folder' ? 'folders' : data.mode, source: data.source, destination: data.destination }
       }
     }
   } catch {
@@ -30,7 +32,7 @@ function restoreNavigation(): Navigation {
 export function CopyPanel() {
   const [navigation, setNavigation] = useState(restoreNavigation)
   const { mode, source, destination } = navigation
-  const [files, setFiles] = useState<string[]>([])
+  const [selection, setSelection] = useState(noSelection)
   const [newFolder, setNewFolder] = useState('')
   const sourceListing = useBrowse({ side: 'source', path: source })
   const destinationListing = useBrowse({ side: 'destination', path: destination })
@@ -46,10 +48,17 @@ export function CopyPanel() {
     },
   })
   const job = current.data?.job
-  const sourceFolder = source === '.' ? '' : source.split('/').at(-1)
-  const subfolder = mode === 'folder' ? sourceFolder : newFolder
+  const jobFolders = job?.folders ?? []
+  const completedFolders = job?.completedFolders ?? 0
+  const activeFolder = jobFolders[completedFolders]
+  const selected = selection[mode]
+  const isFolderMode = mode === 'folders'
+  const itemLabel = isFolderMode
+    ? (selected.length === 1 ? '1 pasta marcada' : `${selected.length} pastas marcadas`)
+    : (selected.length === 1 ? '1 arquivo marcado' : `${selected.length} arquivos marcados`)
+  const subfolder = isFolderMode ? '' : newFolder
   const target = ['Mídia', destination === '.' ? '' : destination, subfolder].filter(Boolean).join('/')
-  const ready = mode === 'folder' ? source !== '.' : files.length > 0 && files.length <= 500
+  const ready = selected.length > 0 && selected.length <= 500
   const canCopy = ready && sourceListing.isSuccess && destinationListing.isSuccess
     && !current.isPending && !copy.isPending && job?.state !== 'running'
 
@@ -63,11 +72,21 @@ export function CopyPanel() {
     }
   }
 
+  function toggle(name: string) {
+    setSelection((previous) => {
+      const items = previous[mode]
+      return {
+        ...previous,
+        [mode]: items.includes(name) ? items.filter((item) => item !== name) : [...items, name],
+      }
+    })
+  }
+
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!canCopy) return
     copy.mutate({
-      data: { mode, source, destination, ...(mode === 'files' ? { files, newFolder } : {}) },
+      data: { mode, source, destination, ...(isFolderMode ? { folders: selected } : { files: selected, newFolder }) },
     })
   }
 
@@ -77,16 +96,16 @@ export function CopyPanel() {
         <fieldset className="mode">
           <legend>Modo de cópia</legend>
           <label>
-            <input type="radio" name="mode" checked={mode === 'folder'} onChange={() => remember({ mode: 'folder' })} />
-            Pasta inteira
+            <input type="radio" name="mode" checked={isFolderMode} onChange={() => remember({ mode: 'folders' })} />
+            Pastas selecionadas
           </label>
           <label>
             <input type="radio" name="mode" checked={mode === 'files'} onChange={() => remember({ mode: 'files' })} />
             Arquivos selecionados
           </label>
           <p>
-            {mode === 'folder'
-              ? 'A pasta aberta na origem é a pasta que será copiada.'
+            {isFolderMode
+              ? 'Marque as pastas que quer copiar por inteiro. Clique no nome de uma pasta para abri-la.'
               : 'Abra uma pasta na origem e marque os arquivos que quer copiar.'}
           </p>
         </fieldset>
@@ -99,18 +118,11 @@ export function CopyPanel() {
             onNavigate={(next) => {
               if (next !== source) {
                 remember({ source: next })
-                setFiles([])
+                setSelection(noSelection)
               }
             }}
-            selection={mode === 'files' ? {
-              files,
-              toggle: (name) => setFiles((selected) => selected.includes(name)
-                ? selected.filter((file) => file !== name)
-                : [...selected, name]),
-            } : undefined}
-            footer={mode === 'folder'
-              ? sourceFolder ? <><strong>Pasta selecionada:</strong> {sourceFolder}</> : 'Abra uma pasta para selecioná-la.'
-              : <><strong>{files.length} {files.length === 1 ? 'arquivo marcado' : 'arquivos marcados'}</strong> · até 500 por cópia</>}
+            selection={{ kind: isFolderMode ? 'folder' : 'file', names: selected, toggle }}
+            footer={<><strong>{itemLabel}</strong> · até 500 por cópia</>}
           />
           <FolderPicker
             key={`destination:${destination}`}
@@ -123,7 +135,7 @@ export function CopyPanel() {
                 Criar subpasta ao copiar
                 <input type="text" value={newFolder} placeholder="Nome da subpasta (opcional)" onChange={(event) => setNewFolder(event.target.value)} />
               </label>
-            ) : 'A pasta copiada mantém o nome original.'}
+            ) : 'Cada pasta copiada mantém seu nome original.'}
           />
         </div>
       </div>
@@ -133,9 +145,14 @@ export function CopyPanel() {
             <strong>Resumo da cópia</strong>
             <p>
               {ready
-                ? <>Copiar {mode === 'folder' ? 'a pasta' : files.length === 1 ? '1 arquivo' : `${files.length} arquivos`} para <code>{target}/</code></>
+                ? <>Copiar {itemLabel} para <code>{target}/</code>.</>
                 : 'Selecione o que copiar para ver o destino final.'}
             </p>
+            {ready && isFolderMode && (
+              <ul className="copy-paths" aria-label="Caminhos finais">
+                {selected.map((name) => <li key={name}><code>{target}/{name}/</code></li>)}
+              </ul>
+            )}
           </div>
           <button className="primary" type="submit" disabled={!canCopy}>
             {copy.isPending ? 'Iniciando…' : 'Copiar'}
@@ -151,14 +168,38 @@ export function CopyPanel() {
                 <strong>{job.state === 'running' ? 'Copiando' : job.state === 'succeeded' ? 'Cópia concluída' : 'Cópia falhou'}</strong>
                 {' — '}<code>Mídia/{job.destination === '.' ? '' : `${job.destination}/`}</code>
               </p>
+              {jobFolders.length > 0 && (
+                <p>
+                  {completedFolders} de {jobFolders.length} {jobFolders.length === 1 ? 'pasta concluída' : 'pastas concluídas'}.
+                  {activeFolder && (job.state === 'running'
+                    ? <> Copiando pasta {completedFolders + 1} de {jobFolders.length}: <strong>{activeFolder}</strong>.</>
+                    : <> Falhou em <strong>{activeFolder}</strong>.</>)}
+                </p>
+              )}
               <div className="progress">
-                <progress aria-label="Progresso da cópia" max={100} value={job.progress} />
+                <progress aria-label={activeFolder ? 'Progresso da pasta atual' : 'Progresso da cópia'} max={100} value={job.progress} />
                 <span>{job.progress}%</span>
               </div>
               {job.error && (
                 <p role="alert">
                   {job.error} A origem foi mantida; arquivos concluídos podem ter ficado no destino.
                 </p>
+              )}
+              {jobFolders.length > 0 && job.state !== 'succeeded' && (
+                <details>
+                  <summary>Estado de cada pasta</summary>
+                  <ol className="copy-paths">
+                    {jobFolders.map((name, index) => (
+                      <li key={name}>
+                        <strong>{name}</strong> — {
+                          index < completedFolders ? 'Concluída'
+                            : index > completedFolders ? 'Não iniciada'
+                              : job.state === 'running' ? 'Copiando' : 'Falhou'
+                        }
+                      </li>
+                    ))}
+                  </ol>
+                </details>
               )}
             </>
           ) : !current.isPending && !current.error && <p>Pronto. Nenhuma cópia nesta sessão.</p>}

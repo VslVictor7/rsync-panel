@@ -26,8 +26,9 @@ var (
 )
 
 type Request struct {
-	Mode        string   `json:"mode" enum:"folder,files"`
+	Mode        string   `json:"mode" enum:"folder,folders,files"`
 	Source      string   `json:"source" doc:"Pasta relativa à origem; . é a raiz."`
+	Folders     []string `json:"folders,omitempty" doc:"Nomes das pastas diretamente dentro da origem, no modo folders." maxItems:"500"`
 	Files       []string `json:"files,omitempty" doc:"Nomes dos arquivos na pasta de origem, no modo files." maxItems:"500"`
 	Destination string   `json:"destination" doc:"Pasta existente relativa ao destino; . é a raiz."`
 	NewFolder   string   `json:"newFolder,omitempty" doc:"Subpasta opcional no modo files."`
@@ -39,11 +40,13 @@ type Entry struct {
 }
 
 type Job struct {
-	ID          string `json:"id"`
-	State       string `json:"state" enum:"running,succeeded,failed"`
-	Progress    int    `json:"progress" minimum:"0" maximum:"100"`
-	Destination string `json:"destination"`
-	Error       string `json:"error,omitempty"`
+	ID               string   `json:"id"`
+	State            string   `json:"state" enum:"running,succeeded,failed"`
+	Progress         int      `json:"progress" minimum:"0" maximum:"100" doc:"Progresso da cópia ou da pasta atual em um lote."`
+	Destination      string   `json:"destination"`
+	Error            string   `json:"error,omitempty"`
+	Folders          []string `json:"folders,omitempty" doc:"Pastas selecionadas, na ordem de cópia."`
+	CompletedFolders int      `json:"completedFolders,omitempty" doc:"Quantidade de pastas concluídas no início da lista; omitida quando zero."`
 }
 
 type Task struct {
@@ -61,6 +64,7 @@ type Service struct {
 	source, destination *os.Root
 	copier              Copier
 	mu                  sync.Mutex
+	startMu             sync.Mutex
 	searchMu            sync.Mutex
 	job                 *Job
 	wg                  sync.WaitGroup
@@ -178,6 +182,12 @@ func (s *Service) Current() *Job {
 }
 
 func (s *Service) Start(req Request) (Job, error) {
+	// Keep preflight checks serialized without blocking status polling on NFS.
+	if !s.startMu.TryLock() {
+		return Job{}, fmt.Errorf("%w: já há uma cópia sendo preparada", ErrConflict)
+	}
+	defer s.startMu.Unlock()
+
 	s.mu.Lock()
 	busy := s.job != nil && s.job.State == "running"
 	s.mu.Unlock()
@@ -185,104 +195,131 @@ func (s *Service) Start(req Request) (Job, error) {
 		return Job{}, fmt.Errorf("%w: já há uma cópia em andamento", ErrConflict)
 	}
 
-	task, err := s.prepare(req)
+	tasks, err := s.prepare(req)
 	if err != nil {
 		return Job{}, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.job != nil && s.job.State == "running" {
-		return Job{}, fmt.Errorf("%w: já há uma cópia em andamento", ErrConflict)
+	job := Job{ID: rand.Text(), State: "running", Destination: tasks[0].Destination}
+	if req.Mode == "folders" {
+		job.Destination = req.Destination
+		job.Folders = make([]string, 0, len(tasks))
+		for _, task := range tasks {
+			job.Folders = append(job.Folders, path.Base(task.Source))
+		}
 	}
-	job := Job{ID: rand.Text(), State: "running", Destination: task.Destination}
 	current := job
+	s.mu.Lock()
 	s.job = &current
+	s.mu.Unlock()
 	logger := slog.With("job_id", job.ID)
-	logger.Info("cópia iniciada", "mode", req.Mode, "source", task.Source,
-		"destination", task.Destination, "selected_files", len(task.Files))
-	s.wg.Go(func() {
-		start := time.Now()
+	logger.Info("cópia iniciada", "mode", req.Mode, "source", req.Source,
+		"destination", job.Destination, "selected_files", len(tasks[0].Files), "selected_folders", len(job.Folders))
+	s.wg.Go(func() { s.runJob(&current, tasks, logger) })
+	return job, nil
+}
+
+func (s *Service) runJob(job *Job, tasks []Task, logger *slog.Logger) {
+	start := time.Now()
+	for i, task := range tasks {
+		taskLogger := logger
+		if len(job.Folders) > 0 {
+			taskLogger = logger.With("folder", job.Folders[i], "position", i+1, "total", len(tasks))
+			taskLogger.Info("cópia da pasta iniciada")
+		}
 		lastLog := time.Time{}
 		err := s.copier.Copy(s.ctx, task, func(percent int) {
 			s.mu.Lock()
-			current.Progress = max(current.Progress, min(percent, 99))
+			job.Progress = max(job.Progress, min(percent, 99))
 			now := time.Now()
 			logProgress := now.Sub(lastLog) >= 5*time.Second
 			if logProgress {
 				lastLog = now
 			}
-			progress := current.Progress
+			progress := job.Progress
 			s.mu.Unlock()
 			if logProgress {
-				logger.Info("progresso da cópia", "progress", progress)
+				taskLogger.Info("progresso da cópia", "progress", progress)
 			}
 		})
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		if err != nil {
-			current.State, current.Error = "failed", err.Error()
-			logger.Error("cópia falhou", "duration_ms", time.Since(start).Milliseconds(), "error", err)
-		} else {
-			current.State, current.Progress = "succeeded", 100
-			logger.Info("cópia concluída", "duration_ms", time.Since(start).Milliseconds())
+			job.State, job.Error = "failed", err.Error()
+			s.mu.Unlock()
+			taskLogger.Error("cópia falhou", "duration_ms", time.Since(start).Milliseconds(), "error", err)
+			return
 		}
-	})
-	return job, nil
+		if len(job.Folders) > 0 {
+			job.CompletedFolders++
+		}
+		job.Progress = 0
+		if i == len(tasks)-1 {
+			job.State, job.Progress = "succeeded", 100
+		}
+		s.mu.Unlock()
+		if len(job.Folders) > 0 {
+			taskLogger.Info("cópia da pasta concluída")
+		}
+	}
+	logger.Info("cópia concluída", "duration_ms", time.Since(start).Milliseconds())
 }
 
-func (s *Service) prepare(req Request) (Task, error) {
+func (s *Service) prepare(req Request) ([]Task, error) {
 	task := Task{Source: req.Source, Destination: req.Destination}
 	if err := validateDir(s.source, req.Source); err != nil {
-		return task, err
+		return nil, err
 	}
 	if err := checkDestination(req.Destination); err != nil {
-		return task, err
+		return nil, err
 	}
 	if err := validateDir(s.destination, req.Destination); err != nil {
-		return task, err
+		return nil, err
+	}
+	if req.Mode != "folders" && len(req.Folders) != 0 {
+		return nil, fmt.Errorf("%w: folders só pode ser usado no modo folders", ErrInvalid)
 	}
 	switch req.Mode {
 	case "folder":
 		if req.Source == "." || len(req.Files) != 0 || req.NewFolder != "" {
-			return task, fmt.Errorf("%w: escolha uma pasta de origem, não a raiz", ErrInvalid)
+			return nil, fmt.Errorf("%w: escolha uma pasta de origem, não a raiz", ErrInvalid)
 		}
 		task.Folder, task.CreateDir = true, true
 		task.Destination = path.Join(req.Destination, path.Base(req.Source))
+	case "folders":
+		return s.prepareFolders(req)
 	case "files":
 		if len(req.Files) == 0 || len(req.Files) > 500 {
-			return task, fmt.Errorf("%w: selecione de 1 a 500 arquivos", ErrInvalid)
+			return nil, fmt.Errorf("%w: selecione de 1 a 500 arquivos", ErrInvalid)
 		}
 		task.Files = slices.Clone(req.Files)
 		slices.Sort(task.Files)
 		task.Files = slices.Compact(task.Files)
 		for _, name := range task.Files {
 			if !validName(name) {
-				return task, fmt.Errorf("%w: nome de arquivo inválido", ErrInvalid)
+				return nil, fmt.Errorf("%w: nome de arquivo inválido", ErrInvalid)
 			}
 			info, err := s.source.Lstat(path.Join(req.Source, name))
 			if errors.Is(err, fs.ErrNotExist) {
-				return task, fmt.Errorf("%w: %s", ErrMissing, name)
+				return nil, fmt.Errorf("%w: %s", ErrMissing, name)
 			}
 			if err != nil {
-				return task, err
+				return nil, err
 			}
 			if !info.Mode().IsRegular() {
-				return task, fmt.Errorf("%w: %s não é um arquivo regular", ErrInvalid, name)
+				return nil, fmt.Errorf("%w: %s não é um arquivo regular", ErrInvalid, name)
 			}
 		}
 		if req.NewFolder != "" {
 			if !validName(req.NewFolder) {
-				return task, fmt.Errorf("%w: informe apenas o nome da subpasta", ErrInvalid)
+				return nil, fmt.Errorf("%w: informe apenas o nome da subpasta", ErrInvalid)
 			}
 			task.CreateDir = true
 			task.Destination = path.Join(req.Destination, req.NewFolder)
 		}
 	default:
-		return task, ErrInvalid
+		return nil, ErrInvalid
 	}
 
-	var conflicts []string
 	paths := []string{task.Destination}
 	if !task.CreateDir {
 		paths = nil
@@ -290,20 +327,58 @@ func (s *Service) prepare(req Request) (Task, error) {
 			paths = append(paths, path.Join(task.Destination, name))
 		}
 	}
+	return []Task{task}, s.checkConflicts(paths)
+}
+
+func (s *Service) prepareFolders(req Request) ([]Task, error) {
+	if len(req.Folders) == 0 || len(req.Folders) > 500 || len(req.Files) != 0 || req.NewFolder != "" {
+		return nil, fmt.Errorf("%w: selecione de 1 a 500 pastas da origem aberta", ErrInvalid)
+	}
+	tasks := make([]Task, 0, len(req.Folders))
+	paths := make([]string, 0, len(req.Folders))
+	seen := make(map[string]bool, len(req.Folders))
+	for _, name := range req.Folders {
+		if !validName(name) {
+			return nil, fmt.Errorf("%w: informe apenas nomes de pastas da origem aberta", ErrInvalid)
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		source := path.Join(req.Source, name)
+		info, err := s.source.Lstat(source)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrMissing, source)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("%w: %s não é uma pasta navegável", ErrInvalid, source)
+		}
+		destination := path.Join(req.Destination, name)
+		tasks = append(tasks, Task{Source: source, Destination: destination, Folder: true, CreateDir: true})
+		paths = append(paths, destination)
+	}
+	return tasks, s.checkConflicts(paths)
+}
+
+func (s *Service) checkConflicts(paths []string) error {
+	var conflicts []string
 	for _, name := range paths {
 		if err := checkDestination(name); err != nil {
-			return task, err
+			return err
 		}
 		_, err := s.destination.Lstat(name)
 		switch {
 		case err == nil:
 			conflicts = append(conflicts, name)
 		case !errors.Is(err, fs.ErrNotExist):
-			return task, err
+			return err
 		}
 	}
 	if len(conflicts) > 0 {
-		return task, fmt.Errorf("%w: já existe no destino: %s", ErrConflict, strings.Join(conflicts, ", "))
+		return fmt.Errorf("%w: já existe no destino: %s", ErrConflict, strings.Join(conflicts, ", "))
 	}
-	return task, nil
+	return nil
 }

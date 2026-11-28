@@ -136,7 +136,10 @@ input[type='checkbox'], input[type='radio'] { margin: 0; flex: 0 0 auto; }
 }
 .result-path { display: block; color: #405c72; }
 label.entry { cursor: pointer; }
-label.entry:hover, .entry[data-selected='true'] {
+.folder-row { display: flex; align-items: center; }
+.folder-row input { margin-left: .3rem; }
+.folder-row button { min-width: 0; }
+label.entry:hover, .entry[data-selected='true'], .folder-row[data-selected='true'] {
   background: #e2f2ff;
   border-color: #91bcd9;
 }
@@ -188,6 +191,7 @@ label.entry:hover, .entry[data-selected='true'] {
 .copy-footer { border-top: 1px solid #8faac0; background: #e6eff7; }
 .copy-action { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .7rem 1rem; }
 .copy-summary { min-width: 0; }
+.copy-paths { max-height: 9rem; overflow: auto; margin: .3rem 0 0; padding-inline-start: 1.4rem; overflow-wrap: anywhere; }
 .primary {
   min-width: 7rem;
   font-weight: 600;

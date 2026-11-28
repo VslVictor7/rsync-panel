@@ -2,7 +2,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ReactNode, SubmitEvent } from 'react'
 import { useSearch } from '../../generated/api'
-import type { BrowseParams, ErrorModel, FoldersOutputBody } from '../../generated/api'
+import type { BrowseParams, Entry, ErrorModel, FoldersOutputBody } from '../../generated/api'
 import { errorMessage } from './errorMessage'
 
 interface Props {
@@ -10,7 +10,7 @@ interface Props {
   path: string
   listing: Pick<UseQueryResult<FoldersOutputBody, ErrorModel>, 'data' | 'error' | 'isPending' | 'isFetching' | 'refetch'>
   onNavigate: (path: string) => void
-  selection?: { files: string[]; toggle: (name: string) => void }
+  selection?: { kind: Entry['kind']; names: string[]; toggle: (name: string) => void }
   footer: ReactNode
 }
 
@@ -146,15 +146,25 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
                 {entries.map(({ name, kind }) => (
                   <li key={name}>
                     {kind === 'folder' ? (
-                      <button className="entry" type="button" onClick={() => onNavigate(path === '.' ? name : `${path}/${name}`)}>
-                        <span className="item-icon folder-icon" aria-hidden="true" />
-                        {name}
-                      </button>
-                    ) : selection ? (
-                      <label className="entry" data-selected={selection.files.includes(name)}>
+                      <div className="folder-row" data-selected={selection?.kind === 'folder' && selection.names.includes(name)}>
+                        {selection?.kind === 'folder' && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Marcar pasta ${name}`}
+                            checked={selection.names.includes(name)}
+                            onChange={() => selection.toggle(name)}
+                          />
+                        )}
+                        <button className="entry" type="button" onClick={() => onNavigate(path === '.' ? name : `${path}/${name}`)}>
+                          <span className="item-icon folder-icon" aria-hidden="true" />
+                          {name}
+                        </button>
+                      </div>
+                    ) : selection?.kind === 'file' ? (
+                      <label className="entry" data-selected={selection.names.includes(name)}>
                         <input
                           type="checkbox"
-                          checked={selection.files.includes(name)}
+                          checked={selection.names.includes(name)}
                           onChange={() => selection.toggle(name)}
                         />
                         <span className="item-icon file-icon" aria-hidden="true" />

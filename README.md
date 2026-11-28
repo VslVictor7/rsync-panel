@@ -27,9 +27,9 @@ Com o Docker Desktop em modo Linux, configure `NFS_SOURCE` e `NFS_DESTINATION` n
 ## Usar
 
 - **Pesquisar:** o campo em cada painel filtra a pasta aberta. Use **Buscar em subpastas** com pelo menos três caracteres para pesquisar pastas e arquivos pelo nome; o painel indica quando a busca atingiu um limite e devolveu resultados parciais.
-- **Pasta inteira:** abra a pasta que quer copiar. No destino, escolha a pasta pai. A cópia cria uma subpasta com o nome da origem. A raiz da origem não pode ser copiada inteira.
+- **Pastas selecionadas:** marque de 1 a 500 pastas diretamente dentro da origem aberta. O painel copia cada uma por inteiro, com seu nome original, para o mesmo destino. Se uma pasta falhar, o lote para e o status indica quais foram concluídas.
 - **Arquivos selecionados:** marque de 1 a 500 arquivos de uma mesma pasta. Use uma pasta existente como destino ou informe o nome de uma nova subpasta. O painel mostra o caminho final antes da confirmação.
-- O navegador lembra as pastas abertas e o modo de cópia. Não guarda arquivos marcados nem o nome da nova subpasta. Se uma pasta salva não existir mais, use **Voltar à raiz** naquele painel.
+- O navegador lembra as pastas abertas e o modo de cópia. Não guarda marcações nem o nome da nova subpasta. Se uma pasta salva não existir mais, use **Voltar à raiz** naquele painel.
 - O painel recusa conflitos identificados antes de iniciar. Para uma pasta inteira, o diretório final deve ser novo; não há mesclagem. Arquivos selecionados são publicados sem substituir nomes existentes: o export de destino precisa permitir hard links dentro do diretório de destino. Esses links são para arquivos **temporários no destino**, nunca para a origem. A cópia ocupa espaço próprio.
 - Copie arquivos que já terminaram de baixar. Não altere a origem nem escreva manualmente na pasta nova enquanto ela estiver sendo copiada. Links simbólicos e arquivos especiais não são copiados.
 - Há uma cópia por vez. Se falhar, arquivos completos podem permanecer no destino; o painel não os apaga nem retoma a cópia automaticamente. Se o container for interrompido no meio de uma cópia de arquivos, pode ficar uma pasta oculta `.rsync-panel-*` no destino. Inspecione o destino antes de tentar novamente. O status da última cópia é mantido em memória até o servidor reiniciar.
