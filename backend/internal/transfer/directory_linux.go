@@ -10,8 +10,8 @@ import (
 )
 
 // Open each component from a pinned directory without following symlinks,
-// even if another NFS client changed the tree after ReadDir.
-func openSearchDir(ctx context.Context, anchor *os.File, name string) (*os.File, error) {
+// even if another NFS client changed the tree since validation.
+func openDirectory(ctx context.Context, anchor *os.File, name string) (*os.File, error) {
 	const oPath = 0x200000 // Linux O_PATH is absent in syscall on some architectures.
 	parent := int(anchor.Fd())
 	parts := strings.Split(name, "/")
@@ -42,4 +42,8 @@ func openSearchDir(ctx context.Context, anchor *os.File, name string) (*os.File,
 		parent = fd
 	}
 	return os.NewFile(uintptr(parent), path.Join(anchor.Name(), name)), nil
+}
+
+func mkdirAt(parent *os.File, name string) error {
+	return syscall.Mkdirat(int(parent.Fd()), name, 0700)
 }

@@ -20,9 +20,10 @@ import (
 const ScratchPrefix = ".rsync-panel-"
 
 var (
-	ErrInvalid  = errors.New("seleção inválida")
-	ErrConflict = errors.New("conflito")
-	ErrMissing  = errors.New("caminho não encontrado")
+	ErrInvalid   = errors.New("seleção inválida")
+	ErrConflict  = errors.New("conflito")
+	ErrMissing   = errors.New("caminho não encontrado")
+	ErrForbidden = errors.New("sem permissão de escrita")
 )
 
 type Request struct {
@@ -51,6 +52,7 @@ type Job struct {
 
 type Task struct {
 	Source, Destination string
+	JobID               string
 	Files               []string
 	Folder, CreateDir   bool
 }
@@ -63,6 +65,8 @@ type Service struct {
 	ctx                 context.Context
 	source, destination *os.Root
 	copier              Copier
+	dirMode             uint32
+	sourceReadOnly      bool
 	mu                  sync.Mutex
 	startMu             sync.Mutex
 	searchMu            sync.Mutex
@@ -70,8 +74,8 @@ type Service struct {
 	wg                  sync.WaitGroup
 }
 
-func New(ctx context.Context, source, destination *os.Root, copier Copier) *Service {
-	return &Service{ctx: ctx, source: source, destination: destination, copier: copier}
+func New(ctx context.Context, source, destination *os.Root, copier Copier, dirMode uint32, sourceReadOnly bool) *Service {
+	return &Service{ctx: ctx, source: source, destination: destination, copier: copier, dirMode: dirMode, sourceReadOnly: sourceReadOnly}
 }
 
 func (s *Service) Wait() { s.wg.Wait() }
@@ -195,7 +199,9 @@ func (s *Service) Start(req Request) (Job, error) {
 		return Job{}, fmt.Errorf("%w: já há uma cópia em andamento", ErrConflict)
 	}
 
+	preparation := time.Now()
 	tasks, err := s.prepare(req)
+	preparationDuration := time.Since(preparation)
 	if err != nil {
 		return Job{}, err
 	}
@@ -214,7 +220,8 @@ func (s *Service) Start(req Request) (Job, error) {
 	s.mu.Unlock()
 	logger := slog.With("job_id", job.ID)
 	logger.Info("cópia iniciada", "mode", req.Mode, "source", req.Source,
-		"destination", job.Destination, "selected_files", len(tasks[0].Files), "selected_folders", len(job.Folders))
+		"destination", job.Destination, "selected_files", len(tasks[0].Files), "selected_folders", len(job.Folders),
+		"validation_ms", preparationDuration.Milliseconds())
 	s.wg.Go(func() { s.runJob(&current, tasks, logger) })
 	return job, nil
 }
@@ -222,6 +229,7 @@ func (s *Service) Start(req Request) (Job, error) {
 func (s *Service) runJob(job *Job, tasks []Task, logger *slog.Logger) {
 	start := time.Now()
 	for i, task := range tasks {
+		task.JobID = job.ID
 		taskLogger := logger
 		if len(job.Folders) > 0 {
 			taskLogger = logger.With("folder", job.Folders[i], "position", i+1, "total", len(tasks))

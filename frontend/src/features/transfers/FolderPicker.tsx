@@ -1,7 +1,8 @@
+import { useQueryClient } from '@tanstack/react-query'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ReactNode, SubmitEvent } from 'react'
-import { useSearch } from '../../generated/api'
+import { getBrowseQueryKey, getSearchQueryKey, useCreateFolder, useSearch } from '../../generated/api'
 import type { BrowseParams, Entry, ErrorModel, FoldersOutputBody } from '../../generated/api'
 import { errorMessage } from './errorMessage'
 
@@ -11,13 +12,27 @@ interface Props {
   listing: Pick<UseQueryResult<FoldersOutputBody, ErrorModel>, 'data' | 'error' | 'isPending' | 'isFetching' | 'refetch'>
   onNavigate: (path: string) => void
   selection?: { kind: Entry['kind']; names: string[]; toggle: (name: string) => void }
-  footer: ReactNode
+  footer?: ReactNode
 }
 
 export function FolderPicker({ side, path, listing, onNavigate, selection, footer }: Props) {
   const { data, error, isPending, isFetching, refetch } = listing
   const [filter, setFilter] = useState('')
   const [submitted, setSubmitted] = useState<string | null>(null)
+  const [creatingFolder, setCreatingFolder] = useState(false)
+  const queryClient = useQueryClient()
+  const createFolder = useCreateFolder({
+    mutation: {
+      onSuccess: async () => {
+        clearSearch()
+        setCreatingFolder(false)
+        await queryClient.invalidateQueries({ queryKey: getSearchQueryKey(), refetchType: 'none' })
+      },
+      onSettled: async () => {
+        await queryClient.invalidateQueries({ queryKey: getBrowseQueryKey({ side, path }), exact: true })
+      },
+    },
+  })
   const term = filter.trim()
   const foldedTerm = term.toLowerCase()
   const search = useSearch({ side, path, q: submitted ?? '' }, {
@@ -55,11 +70,18 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
     setSubmitted(null)
   }
 
+  function submitFolder(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
+    if (!name || createFolder.isPending || !data?.canCreateFolder) return
+    createFolder.mutate({ data: { side, path, name } })
+  }
+
   return (
     <section className="folder-picker" aria-labelledby={`${side}-title`}>
       <header className="pane-heading">
         <h2 id={`${side}-title`}>{title}</h2>
-        <span>{isSource ? 'Somente leitura' : 'Local da cópia'}</span>
+        {isSource && data?.canCreateFolder === false && <span>Somente leitura</span>}
       </header>
       <div className="pane-toolbar">
         <button type="button" disabled={path === '.'} onClick={() => onNavigate(parts.slice(0, -1).join('/') || '.')}>
@@ -68,6 +90,14 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
         <button type="button" disabled={isFetching} onClick={() => void refetch()}>
           <span aria-hidden="true">↻ </span>Atualizar
         </button>
+        {data?.canCreateFolder && (
+          <button type="button" aria-expanded={creatingFolder} disabled={creatingFolder || createFolder.isPending} onClick={() => {
+            createFolder.reset()
+            setCreatingFolder(true)
+          }}>
+            Nova pasta
+          </button>
+        )}
       </div>
       <nav className="breadcrumb" aria-label={`Caminho: ${title}`}>
         {crumbs.map((part, i) => (
@@ -79,6 +109,14 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
           </span>
         ))}
       </nav>
+      {creatingFolder && (
+        <form className="pane-search" aria-label={`Nova pasta: ${title}`} onSubmit={submitFolder}>
+          <input autoFocus required name="name" aria-label="Nome da pasta" placeholder="Nome da pasta" maxLength={255} disabled={createFolder.isPending} />
+          <button type="submit" disabled={createFolder.isPending}>Criar</button>
+          <button type="button" disabled={createFolder.isPending} onClick={() => setCreatingFolder(false)}>Cancelar</button>
+          {createFolder.error && <p role="alert">{errorMessage(createFolder.error)}</p>}
+        </form>
+      )}
       <form className="pane-search" aria-label={`Pesquisar: ${title}`} onSubmit={submitSearch}>
         <input
           type="search"
@@ -183,7 +221,7 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
           </>
         )}
       </div>
-      <div className="pane-footer">{footer}</div>
+      {footer && <div className="pane-footer">{footer}</div>}
     </section>
   )
 }

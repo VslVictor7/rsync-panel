@@ -8,7 +8,7 @@ Painel web para copiar pastas ou arquivos de `qbittorrent/downloads` para outros
 2. Copie `.env.example` para `.env` e ajuste o UID/GID numérico usado no OMV. A conta precisa ler a origem e gravar no destino. O padrão é NFSv4.1, que evita o problema de criação de temporários observado com NFSv4.0 e mergerfs neste ambiente. Se já houver um volume configurado para outra versão, configure um volume com nome novo para testar, sem apagar o anterior.
 3. Execute `docker compose up --build` (ou `make run`). Abra o endereço e a porta publicados no `compose.yaml`.
 
-A origem é montada **somente para leitura**. O destino abre na raiz do export para navegar livremente, exceto `qbittorrent`: esse caminho fica oculto na listagem, bloqueado na API e coberto por um mount somente leitura no container. O tráfego de cópia passa pelo host Docker; não é uma cópia interna do OMV.
+A origem é montada **somente para leitura** por padrão. Para habilitar **Nova pasta** também na origem, defina `SOURCE_READ_ONLY=false` no `.env` e recrie o container com `docker compose up -d`; isso libera escrita no mount de downloads para a criação de pastas pelo painel. O painel de destino continua bloqueando `qbittorrent`, que tem um mount separado somente para leitura. O tráfego de cópia passa pelo host Docker.
 
 Para conferir se a busca bloqueia a pasta reservada, execute no host do painel:
 
@@ -18,7 +18,7 @@ test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:8089/api/search
 
 O painel não tem login: deixe a porta em loopback e use um túnel SSH para acessar de outro computador, ou use um proxy privado com autenticação. Não exponha a porta diretamente à internet.
 
-A imagem final usa `scratch`: contém só o servidor Go, os arquivos da interface e o `rsync` com suas bibliotecas. Não inclui shell nem gerenciador de pacotes. Use `docker compose logs -f panel` para ver requisições da API e acompanhar progresso, conclusão e falhas pelo `job_id`. O padrão é `LOG_LEVEL=INFO`; `LOG_LEVEL=DEBUG` inclui também as consultas automáticas de status bem-sucedidas.
+A imagem final usa `scratch` e não inclui shell. Use `docker compose logs -f panel` para acompanhar os trabalhos pelo `job_id`. Os logs mostram `validation_ms` antes da cópia, a fase `rsync` e a fase `verify` (ou `verify_and_publish` para arquivos selecionados). O padrão é `LOG_LEVEL=INFO`; `DEBUG` também mostra as consultas automáticas de status.
 
 ### Experimentar no Windows sem NFS
 
@@ -26,6 +26,8 @@ Com o Docker Desktop em modo Linux, configure `NFS_SOURCE` e `NFS_DESTINATION` n
 
 ## Usar
 
+- **Nova pasta:** cria uma subpasta na pasta aberta sem mudar a seleção. Usa o UID/GID do painel e `DEST_DIR_MODE`. Se a configuração de atributos falhar após criar a pasta, a interface informa o erro e atualiza a listagem.
+- **Tema:** escolha **Sistema**, **Claro** ou **Escuro** no cabeçalho. O navegador lembra a preferência.
 - **Pesquisar:** o campo em cada painel filtra a pasta aberta. Use **Buscar em subpastas** com pelo menos três caracteres para pesquisar pastas e arquivos pelo nome; o painel indica quando a busca atingiu um limite e devolveu resultados parciais.
 - **Pastas selecionadas:** marque de 1 a 500 pastas diretamente dentro da origem aberta. O painel copia cada uma por inteiro, com seu nome original, para o mesmo destino. Se uma pasta falhar, o lote para e o status indica quais foram concluídas.
 - **Arquivos selecionados:** marque de 1 a 500 arquivos de uma mesma pasta. Use uma pasta existente como destino ou informe o nome de uma nova subpasta. O painel mostra o caminho final antes da confirmação.

@@ -1,4 +1,4 @@
-package rsync
+package filesystem
 
 import (
 	"io/fs"

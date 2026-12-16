@@ -20,9 +20,20 @@ type foldersInput struct {
 
 type foldersOutput struct {
 	Body struct {
-		Entries []transfer.Entry `json:"entries" nullable:"false"`
+		Entries         []transfer.Entry `json:"entries" nullable:"false"`
+		CanCreateFolder bool             `json:"canCreateFolder" doc:"A criação de pastas está habilitada neste painel; o filesystem ainda verifica permissões."`
 	}
 }
+
+type createFolderInput struct {
+	Body struct {
+		Side string `json:"side" enum:"source,destination"`
+		Path string `json:"path" doc:"Pasta pai relativa à raiz do painel; . é a raiz."`
+		Name string `json:"name" minLength:"1" maxLength:"255"`
+	}
+}
+
+type createFolderOutput struct{ Body transfer.Entry }
 
 type searchInput struct {
 	Side string `query:"side" required:"true" enum:"source,destination"`
@@ -56,7 +67,19 @@ func Register(mux *http.ServeMux, service *transfer.Service) huma.API {
 		}
 		out := &foldersOutput{}
 		out.Body.Entries = entries
+		out.Body.CanCreateFolder = service.CanCreateFolder(in.Side)
 		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "createFolder", Method: http.MethodPost, Path: "/api/folders",
+		Summary: "Cria uma subpasta", DefaultStatus: http.StatusCreated, MaxBodyBytes: 16384,
+		Errors: []int{400, 403, 404, 409, 500},
+	}, func(ctx context.Context, in *createFolderInput) (*createFolderOutput, error) {
+		if err := service.CreateFolder(ctx, in.Body.Side, in.Body.Path, in.Body.Name); err != nil {
+			return nil, problem(err)
+		}
+		return &createFolderOutput{Body: transfer.Entry{Name: in.Body.Name, Kind: "folder"}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -119,6 +142,10 @@ func problem(err error) error {
 		return huma.Error404NotFound(err.Error())
 	case errors.Is(err, transfer.ErrConflict):
 		return huma.Error409Conflict(err.Error())
+	case errors.Is(err, transfer.ErrForbidden):
+		return huma.Error403Forbidden(err.Error())
+	case errors.Is(err, transfer.ErrFolderAttributes):
+		return huma.Error500InternalServerError(err.Error())
 	case errors.Is(err, transfer.ErrSearchBusy):
 		return huma.Error429TooManyRequests(err.Error())
 	default:

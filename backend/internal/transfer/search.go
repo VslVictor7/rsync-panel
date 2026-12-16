@@ -74,7 +74,7 @@ func (s *Service) Search(ctx context.Context, side, start, query string) (Search
 	pending := []string{start}
 	remaining := searchEntries
 	scan := func(dir string) error {
-		folder, err := openSearchDir(ctx, anchor, dir)
+		folder, err := openDirectory(ctx, anchor, dir)
 		if err != nil {
 			return err
 		}

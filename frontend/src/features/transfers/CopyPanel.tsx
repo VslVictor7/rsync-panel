@@ -103,11 +103,6 @@ export function CopyPanel() {
             <input type="radio" name="mode" checked={mode === 'files'} onChange={() => remember({ mode: 'files' })} />
             Arquivos selecionados
           </label>
-          <p>
-            {isFolderMode
-              ? 'Marque as pastas que quer copiar por inteiro. Clique no nome de uma pasta para abri-la.'
-              : 'Abra uma pasta na origem e marque os arquivos que quer copiar.'}
-          </p>
         </fieldset>
         <div className="pickers">
           <FolderPicker
@@ -122,7 +117,7 @@ export function CopyPanel() {
               }
             }}
             selection={{ kind: isFolderMode ? 'folder' : 'file', names: selected, toggle }}
-            footer={<><strong>{itemLabel}</strong> · até 500 por cópia</>}
+            footer={selected.length > 500 ? <p role="alert">Selecione até 500 itens.</p> : <strong>{itemLabel}</strong>}
           />
           <FolderPicker
             key={`destination:${destination}`}
@@ -135,7 +130,7 @@ export function CopyPanel() {
                 Criar subpasta ao copiar
                 <input type="text" value={newFolder} placeholder="Nome da subpasta (opcional)" onChange={(event) => setNewFolder(event.target.value)} />
               </label>
-            ) : 'Cada pasta copiada mantém seu nome original.'}
+            ) : undefined}
           />
         </div>
       </div>

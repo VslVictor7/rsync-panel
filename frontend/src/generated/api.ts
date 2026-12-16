@@ -50,6 +50,27 @@ type NonReadonly<T> = [T] extends [UnionToIntersection<T>] ? {
     : T[P];
 } : DistributeReadOnlyOverUnions<T>;
 
+export type CreateFolderInputBodySide = typeof CreateFolderInputBodySide[keyof typeof CreateFolderInputBodySide];
+
+
+export const CreateFolderInputBodySide = {
+  source: 'source',
+  destination: 'destination',
+} as const;
+
+export interface CreateFolderInputBody {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  name: string;
+  /** Pasta pai relativa à raiz do painel; . é a raiz. */
+  path: string;
+  side: CreateFolderInputBodySide;
+}
+
 export type EntryKind = typeof EntryKind[keyof typeof EntryKind];
 
 
@@ -59,6 +80,8 @@ export const EntryKind = {
 } as const;
 
 export interface Entry {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
   kind: EntryKind;
   name: string;
 }
@@ -95,6 +118,8 @@ export interface ErrorModel {
 export interface FoldersOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /** A criação de pastas está habilitada neste painel; o filesystem ainda verifica permissões. */
+  canCreateFolder: boolean;
   entries: Entry[];
 }
 
@@ -381,6 +406,92 @@ export function useBrowse<TData = Awaited<ReturnType<typeof browse>>, TError = g
 
 
 
+
+export const getCreateFolderUrl = () => {
+
+
+
+
+  return `/api/folders`
+}
+
+/**
+ * @summary Cria uma subpasta
+ */
+export const createFolder = async (createFolderInputBody: NonReadonly<CreateFolderInputBody>, options?: RequestInit): Promise<Entry> => {
+
+  const res = await fetch(getCreateFolderUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(createFolderInputBody)
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+  if (!res.ok) {
+
+    const err: globalThis.Error & {info?: Entry, status?: number} = new globalThis.Error();
+    const data : Entry = body ? JSON.parse(body) : {}
+    err.info = data;
+    err.status = res.status;
+    throw err;
+  }
+  const data: Entry = body ? JSON.parse(body) : {}
+  return data
+}
+
+
+
+
+
+export const getCreateFolderMutationKey = () => ['createFolder'] as const;
+
+export const getCreateFolderMutationOptions = <TError = globalThis.Error & { info?: ErrorModel; status?: number },
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createFolder>>, TError,CreateFolderMutationVariables, TContext>, fetch?: RequestInit}
+): UseMutationOptions<Awaited<ReturnType<typeof createFolder>>, TError,CreateFolderMutationVariables, TContext> => {
+
+const mutationKey = getCreateFolderMutationKey();
+const {mutation: mutationOptions, fetch: fetchOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, fetch: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createFolder>>, CreateFolderMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createFolder(data,fetchOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateFolderMutationResult = NonNullable<Awaited<ReturnType<typeof createFolder>>>
+    export type CreateFolderMutationBody = NonReadonly<CreateFolderInputBody>
+    export type CreateFolderMutationError = globalThis.Error & { info?: ErrorModel; status?: number }
+    export type CreateFolderMutationVariables = {data: NonReadonly<CreateFolderInputBody>}
+
+    /** @summary Cria uma subpasta */
+export const useCreateFolder = <TError = globalThis.Error & { info?: ErrorModel; status?: number },
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createFolder>>, TError,CreateFolderMutationVariables, TContext>, fetch?: RequestInit}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createFolder>>,
+        TError,
+        CreateFolderMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateFolderMutationOptions(options), queryClient);
+    }
 
 export const getStartCopyUrl = () => {
 

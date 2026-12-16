@@ -10,13 +10,14 @@ services:
       DEST_DIR_MODE: "${DEST_DIR_MODE:-2770}"
       DEST_FILE_MODE: "${DEST_FILE_MODE:-0660}"
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      SOURCE_READ_ONLY: "${SOURCE_READ_ONLY:-true}"
     ports:
       - "8089:8080"
     volumes:
       - type: volume
         source: media
         target: /data/source
-        read_only: true
+        read_only: "${SOURCE_READ_ONLY:-true}"
         volume:
           nocopy: true
           subpath: qbittorrent/downloads

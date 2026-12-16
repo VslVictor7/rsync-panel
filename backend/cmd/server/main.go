@@ -64,6 +64,10 @@ func run(spec bool) error {
 	if err != nil {
 		return err
 	}
+	sourceReadOnly, err := strconv.ParseBool(env("SOURCE_READ_ONLY", "true"))
+	if err != nil {
+		return fmt.Errorf("SOURCE_READ_ONLY deve ser true ou false: %w", err)
+	}
 
 	source, err := os.OpenRoot(env("SOURCE_DIR", "/data/source"))
 	if err != nil {
@@ -96,7 +100,7 @@ func run(spec bool) error {
 	service := transfer.New(ctx, source, destination, rsync.Runner{
 		Executable: rsyncPath, Source: source, Destination: destination,
 		UID: os.Geteuid(), GID: os.Getegid(), DirMode: dirMode, FileMode: fileMode,
-	})
+	}, dirMode, sourceReadOnly)
 	httpapi.Register(mux, service)
 	mux.Handle("GET /", http.FileServer(http.Dir(dist)))
 	protect := http.NewCrossOriginProtection()

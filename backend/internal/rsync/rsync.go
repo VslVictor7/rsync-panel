@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"homelab/rsync-panel/internal/filesystem"
 	"homelab/rsync-panel/internal/transfer"
 )
 
@@ -27,6 +29,7 @@ type Runner struct {
 }
 
 func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)) error {
+	logger := slog.With("job_id", task.JobID, "destination", task.Destination)
 	src, err := r.Source.OpenRoot(task.Source)
 	if err != nil {
 		return fmt.Errorf("abrir origem: %w", err)
@@ -44,10 +47,11 @@ func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)
 	}
 	defer dest.Close()
 	if task.Folder {
-		if err := r.run(ctx, src, dest, nil, progress); err != nil {
+		if err := r.run(ctx, src, dest, nil, progress, logger); err != nil {
 			return err
 		}
-		return fs.WalkDir(dest.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		start := time.Now()
+		err := fs.WalkDir(dest.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -60,6 +64,8 @@ func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)
 			}
 			return r.checkMetadata(info, path.Join(task.Destination, name))
 		})
+		logger.Info("conferência da pasta", "phase", "verify", "duration_ms", time.Since(start).Milliseconds())
+		return err
 	}
 
 	// Stage files on the destination export. Link publishes each finished file
@@ -68,50 +74,19 @@ func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)
 	if err := dest.Mkdir(scratch, 0700); err != nil {
 		return fmt.Errorf("criar pasta temporária: %w", err)
 	}
-	err = r.copyFiles(ctx, src, dest, scratch, task.Files, progress)
+	err = r.copyFiles(ctx, src, dest, scratch, task.Files, progress, logger)
 	if cleanup := dest.RemoveAll(scratch); cleanup != nil {
 		err = errors.Join(err, fmt.Errorf("remover pasta temporária %s: %w", scratch, cleanup))
 	}
 	if err == nil && task.CreateDir {
-		err = r.finishDirectory(dest, task.Destination)
+		dir, openErr := dest.Open(".")
+		if openErr != nil {
+			return openErr
+		}
+		defer dir.Close()
+		err = filesystem.SetDirectoryAttributes(dir, task.Destination, r.UID, r.GID, r.DirMode)
 	}
 	return err
-}
-
-func (r Runner) finishDirectory(dest *os.Root, name string) error {
-	dir, err := dest.Open(".")
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	info, err := dir.Stat()
-	if err != nil {
-		return err
-	}
-	_, gid, _ := fileAttributes(info)
-	if gid != r.GID {
-		if err := dir.Chown(-1, r.GID); err != nil {
-			return fmt.Errorf("ajustar grupo de %s: %w", name, err)
-		}
-	}
-	mode := fs.FileMode(r.DirMode & 0777)
-	if r.DirMode&04000 != 0 {
-		mode |= fs.ModeSetuid
-	}
-	if r.DirMode&02000 != 0 {
-		mode |= fs.ModeSetgid
-	}
-	if r.DirMode&01000 != 0 {
-		mode |= fs.ModeSticky
-	}
-	if err := dir.Chmod(mode); err != nil {
-		return fmt.Errorf("ajustar modo de %s: %w", name, err)
-	}
-	info, err = dir.Stat()
-	if err != nil {
-		return err
-	}
-	return r.checkMetadata(info, name)
 }
 
 func (r Runner) checkMetadata(info fs.FileInfo, name string) error {
@@ -121,23 +96,22 @@ func (r Runner) checkMetadata(info fs.FileInfo, name string) error {
 	} else if !info.Mode().IsRegular() {
 		return fmt.Errorf("tipo inesperado no destino: %s", name)
 	}
-	uid, gid, mode := fileAttributes(info)
-	if uid != r.UID || gid != r.GID || mode != want {
-		return fmt.Errorf("atributos de %s: esperado %d:%d %04o, encontrado %d:%d %04o",
-			name, r.UID, r.GID, want, uid, gid, mode)
-	}
-	return nil
+	return filesystem.CheckAttributes(info, name, r.UID, r.GID, want)
 }
 
-func (r Runner) copyFiles(ctx context.Context, src, dest *os.Root, scratch string, files []string, progress func(int)) error {
+func (r Runner) copyFiles(ctx context.Context, src, dest *os.Root, scratch string, files []string, progress func(int), logger *slog.Logger) error {
 	staging, err := dest.OpenRoot(scratch)
 	if err != nil {
 		return err
 	}
 	defer staging.Close()
-	if err := r.run(ctx, src, staging, files, progress); err != nil {
+	if err := r.run(ctx, src, staging, files, progress, logger); err != nil {
 		return err
 	}
+	start := time.Now()
+	defer func() {
+		logger.Info("conferência e publicação dos arquivos", "phase", "verify_and_publish", "duration_ms", time.Since(start).Milliseconds())
+	}()
 	for _, name := range files {
 		staged := path.Join(scratch, name)
 		info, err := dest.Lstat(staged)
@@ -164,7 +138,7 @@ func (r Runner) copyFiles(ctx context.Context, src, dest *os.Root, scratch strin
 	return nil
 }
 
-func (r Runner) run(ctx context.Context, source, destination *os.Root, names []string, progress func(int)) error {
+func (r Runner) run(ctx context.Context, source, destination *os.Root, names []string, progress func(int), logger *slog.Logger) error {
 	src, err := source.Open(".")
 	if err != nil {
 		return err
@@ -205,9 +179,11 @@ func (r Runner) run(ctx context.Context, source, destination *os.Root, names []s
 		done <- readProgress(reader, progress)
 		reader.Close()
 	}()
+	start := time.Now()
 	err = cmd.Run()
 	writer.Close()
 	outputErr := <-done
+	logger.Info("execução do rsync", "phase", "rsync", "duration_ms", time.Since(start).Milliseconds())
 	if err != nil {
 		if detail := strings.TrimSpace(string(stderr)); detail != "" {
 			return fmt.Errorf("rsync: %w: %s", err, detail)
