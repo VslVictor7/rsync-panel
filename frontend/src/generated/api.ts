@@ -50,6 +50,52 @@ type NonReadonly<T> = [T] extends [UnionToIntersection<T>] ? {
     : T[P];
 } : DistributeReadOnlyOverUnions<T>;
 
+export type JobState = typeof JobState[keyof typeof JobState];
+
+
+export const JobState = {
+  queued: 'queued',
+  running: 'running',
+  succeeded: 'succeeded',
+  failed: 'failed',
+  interrupted: 'interrupted',
+} as const;
+
+export interface Job {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** Quantidade de pastas concluídas no início da lista; omitida quando zero. */
+  completedFolders?: number;
+  createdAt: string;
+  destination: string;
+  error?: string;
+  /** @nullable */
+  files?: string[] | null;
+  finishedAt?: string;
+  /**
+     * Pastas selecionadas, na ordem de cópia.
+     * @nullable
+     */
+  folders?: string[] | null;
+  id: string;
+  /**
+     * Progresso da cópia ou da pasta atual em um lote.
+     * @minimum 0
+     * @maximum 100
+     */
+  progress: number;
+  source: string;
+  startedAt?: string;
+  state: JobState;
+}
+
+export interface ActiveJobs {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  jobs: Job[];
+  queueFull: boolean;
+}
+
 export type CreateFolderInputBodySide = typeof CreateFolderInputBodySide[keyof typeof CreateFolderInputBodySide];
 
 
@@ -123,41 +169,43 @@ export interface FoldersOutputBody {
   entries: Entry[];
 }
 
-export type JobState = typeof JobState[keyof typeof JobState];
-
-
-export const JobState = {
-  running: 'running',
-  succeeded: 'succeeded',
-  failed: 'failed',
-} as const;
-
-export interface Job {
+export interface JobHistory {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  /** Quantidade de pastas concluídas no início da lista; omitida quando zero. */
-  completedFolders?: number;
-  destination: string;
-  error?: string;
-  /**
-     * Pastas selecionadas, na ordem de cópia.
-     * @nullable
-     */
-  folders?: string[] | null;
-  id: string;
-  /**
-     * Progresso da cópia ou da pasta atual em um lote.
-     * @minimum 0
-     * @maximum 100
-     */
-  progress: number;
-  state: JobState;
+  jobs: Job[];
+  next?: number;
 }
 
 export interface JobOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   job?: Job;
+}
+
+export type RenameEntryInputBodyKind = typeof RenameEntryInputBodyKind[keyof typeof RenameEntryInputBodyKind];
+
+
+export const RenameEntryInputBodyKind = {
+  file: 'file',
+  folder: 'folder',
+} as const;
+
+export interface RenameEntryInputBody {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  kind: RenameEntryInputBodyKind;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  name: string;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  newName: string;
+  /** Pasta do item relativa ao destino; . é a raiz. */
+  path: string;
 }
 
 export type RequestMode = typeof RequestMode[keyof typeof RequestMode];
@@ -217,6 +265,24 @@ export interface SearchResult {
   truncated: boolean;
 }
 
+export type DeleteEntryParams = {
+  path?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  kind: DeleteEntryKind;
+};
+
+export type DeleteEntryKind = typeof DeleteEntryKind[keyof typeof DeleteEntryKind];
+
+
+export const DeleteEntryKind = {
+  file: 'file',
+  folder: 'folder',
+} as const;
+
 export type BrowseParams = {
   side: BrowseSide;
   path?: string;
@@ -229,6 +295,14 @@ export const BrowseSide = {
   source: 'source',
   destination: 'destination',
 } as const;
+
+export type JobHistoryParams = {
+  /**
+   * Cursor retornado na página anterior.
+   * @minimum 0
+   */
+  before?: number;
+};
 
 export type SearchParams = {
   side: SearchSide;
@@ -284,6 +358,185 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getDeleteEntryUrl = (params: DeleteEntryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/destination/entries?${stringifiedParams}` : `/api/destination/entries`
+}
+
+/**
+ * @summary Exclui um arquivo ou uma pasta vazia do destino
+ */
+export const deleteEntry = async (params: DeleteEntryParams, options?: RequestInit): Promise<void> => {
+
+  const res = await fetch(getDeleteEntryUrl(params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+  if (!res.ok) {
+
+    const err: globalThis.Error & {info?: void, status?: number} = new globalThis.Error();
+    const data : void = body ? JSON.parse(body) : {}
+    err.info = data;
+    err.status = res.status;
+    throw err;
+  }
+  const data: void = body ? JSON.parse(body) : undefined
+  return data
+}
+
+
+
+
+
+export const getDeleteEntryMutationKey = () => ['deleteEntry'] as const;
+
+export const getDeleteEntryMutationOptions = <TError = globalThis.Error & { info?: ErrorModel; status?: number },
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteEntry>>, TError,DeleteEntryMutationVariables, TContext>, fetch?: RequestInit}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteEntry>>, TError,DeleteEntryMutationVariables, TContext> => {
+
+const mutationKey = getDeleteEntryMutationKey();
+const {mutation: mutationOptions, fetch: fetchOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, fetch: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteEntry>>, DeleteEntryMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  deleteEntry(params,fetchOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteEntryMutationResult = NonNullable<Awaited<ReturnType<typeof deleteEntry>>>
+
+    export type DeleteEntryMutationError = globalThis.Error & { info?: ErrorModel; status?: number }
+    export type DeleteEntryMutationVariables = {params: DeleteEntryParams}
+
+    /** @summary Exclui um arquivo ou uma pasta vazia do destino */
+export const useDeleteEntry = <TError = globalThis.Error & { info?: ErrorModel; status?: number },
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteEntry>>, TError,DeleteEntryMutationVariables, TContext>, fetch?: RequestInit}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteEntry>>,
+        TError,
+        DeleteEntryMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteEntryMutationOptions(options), queryClient);
+    }
+
+export const getRenameEntryUrl = () => {
+
+
+
+
+  return `/api/destination/entries`
+}
+
+/**
+ * @summary Renomeia um item do destino
+ */
+export const renameEntry = async (renameEntryInputBody: NonReadonly<RenameEntryInputBody>, options?: RequestInit): Promise<void> => {
+
+  const res = await fetch(getRenameEntryUrl(),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(renameEntryInputBody)
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+  if (!res.ok) {
+
+    const err: globalThis.Error & {info?: void, status?: number} = new globalThis.Error();
+    const data : void = body ? JSON.parse(body) : {}
+    err.info = data;
+    err.status = res.status;
+    throw err;
+  }
+  const data: void = body ? JSON.parse(body) : undefined
+  return data
+}
+
+
+
+
+
+export const getRenameEntryMutationKey = () => ['renameEntry'] as const;
+
+export const getRenameEntryMutationOptions = <TError = globalThis.Error & { info?: ErrorModel; status?: number },
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameEntry>>, TError,RenameEntryMutationVariables, TContext>, fetch?: RequestInit}
+): UseMutationOptions<Awaited<ReturnType<typeof renameEntry>>, TError,RenameEntryMutationVariables, TContext> => {
+
+const mutationKey = getRenameEntryMutationKey();
+const {mutation: mutationOptions, fetch: fetchOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, fetch: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof renameEntry>>, RenameEntryMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  renameEntry(data,fetchOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RenameEntryMutationResult = NonNullable<Awaited<ReturnType<typeof renameEntry>>>
+    export type RenameEntryMutationBody = NonReadonly<RenameEntryInputBody>
+    export type RenameEntryMutationError = globalThis.Error & { info?: ErrorModel; status?: number }
+    export type RenameEntryMutationVariables = {data: NonReadonly<RenameEntryInputBody>}
+
+    /** @summary Renomeia um item do destino */
+export const useRenameEntry = <TError = globalThis.Error & { info?: ErrorModel; status?: number },
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameEntry>>, TError,RenameEntryMutationVariables, TContext>, fetch?: RequestInit}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof renameEntry>>,
+        TError,
+        RenameEntryMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRenameEntryMutationOptions(options), queryClient);
+    }
 
 export const getBrowseUrl = (params: BrowseParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -493,6 +746,128 @@ export const useCreateFolder = <TError = globalThis.Error & { info?: ErrorModel;
       return useMutation(getCreateFolderMutationOptions(options), queryClient);
     }
 
+export const getJobHistoryUrl = (params?: JobHistoryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/jobs?${stringifiedParams}` : `/api/jobs`
+}
+
+/**
+ * @summary Consulta o histórico de cópias
+ */
+export const jobHistory = async (params?: JobHistoryParams, options?: RequestInit): Promise<JobHistory> => {
+
+  const res = await fetch(getJobHistoryUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+  if (!res.ok) {
+
+    const err: globalThis.Error & {info?: JobHistory, status?: number} = new globalThis.Error();
+    const data : JobHistory = body ? JSON.parse(body) : {}
+    err.info = data;
+    err.status = res.status;
+    throw err;
+  }
+  const data: JobHistory = body ? JSON.parse(body) : {}
+  return data
+}
+
+
+
+
+
+export const getJobHistoryQueryKey = (params?: JobHistoryParams,) => {
+    return [
+    `/api/jobs`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getJobHistoryQueryOptions = <TData = Awaited<ReturnType<typeof jobHistory>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(params?: JobHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof jobHistory>>, TError, TData>>, fetch?: RequestInit}
+) => {
+
+const {query: queryOptions, fetch: fetchOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getJobHistoryQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof jobHistory>>> = ({ signal }) => jobHistory(params, { signal, ...fetchOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof jobHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type JobHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof jobHistory>>>
+export type JobHistoryQueryError = globalThis.Error & { info?: ErrorModel; status?: number }
+
+
+/** @summary Consulta o histórico de cópias */
+export function useJobHistory<TData = Awaited<ReturnType<typeof jobHistory>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+ params: undefined |  JobHistoryParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof jobHistory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof jobHistory>>,
+          TError,
+          Awaited<ReturnType<typeof jobHistory>>
+        > , 'initialData'
+      >, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Consulta o histórico de cópias */
+export function useJobHistory<TData = Awaited<ReturnType<typeof jobHistory>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+ params?: JobHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof jobHistory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof jobHistory>>,
+          TError,
+          Awaited<ReturnType<typeof jobHistory>>
+        > , 'initialData'
+      >, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Consulta o histórico de cópias */
+export function useJobHistory<TData = Awaited<ReturnType<typeof jobHistory>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+ params?: JobHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof jobHistory>>, TError, TData>>, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Consulta o histórico de cópias */
+export function useJobHistory<TData = Awaited<ReturnType<typeof jobHistory>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+ params?: JobHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof jobHistory>>, TError, TData>>, fetch?: RequestInit}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getJobHistoryQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getStartCopyUrl = () => {
 
 
@@ -502,7 +877,7 @@ export const getStartCopyUrl = () => {
 }
 
 /**
- * @summary Inicia uma cópia
+ * @summary Aceita uma cópia na fila persistente
  */
 export const startCopy = async (request: NonReadonly<Request>, options?: RequestInit): Promise<Job> => {
 
@@ -567,7 +942,7 @@ const {mutation: mutationOptions, fetch: fetchOptions} = options ?
     export type StartCopyMutationError = globalThis.Error & { info?: ErrorModel; status?: number }
     export type StartCopyMutationVariables = {data: NonReadonly<Request>}
 
-    /** @summary Inicia uma cópia */
+    /** @summary Aceita uma cópia na fila persistente */
 export const useStartCopy = <TError = globalThis.Error & { info?: ErrorModel; status?: number },
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startCopy>>, TError,StartCopyMutationVariables, TContext>, fetch?: RequestInit}
  , queryClient?: QueryClient): UseMutationResult<
@@ -579,6 +954,121 @@ export const useStartCopy = <TError = globalThis.Error & { info?: ErrorModel; st
       return useMutation(getStartCopyMutationOptions(options), queryClient);
     }
 
+export const getActiveJobsUrl = () => {
+
+
+
+
+  return `/api/jobs/active`
+}
+
+/**
+ * @summary Lista as cópias em andamento e na fila
+ */
+export const activeJobs = async ( options?: RequestInit): Promise<ActiveJobs> => {
+
+  const res = await fetch(getActiveJobsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+  if (!res.ok) {
+
+    const err: globalThis.Error & {info?: ActiveJobs, status?: number} = new globalThis.Error();
+    const data : ActiveJobs = body ? JSON.parse(body) : {}
+    err.info = data;
+    err.status = res.status;
+    throw err;
+  }
+  const data: ActiveJobs = body ? JSON.parse(body) : {}
+  return data
+}
+
+
+
+
+
+export const getActiveJobsQueryKey = () => {
+    return [
+    `/api/jobs/active`
+    ] as const;
+    }
+
+
+export const getActiveJobsQueryOptions = <TData = Awaited<ReturnType<typeof activeJobs>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof activeJobs>>, TError, TData>>, fetch?: RequestInit}
+) => {
+
+const {query: queryOptions, fetch: fetchOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getActiveJobsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof activeJobs>>> = ({ signal }) => activeJobs({ signal, ...fetchOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof activeJobs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ActiveJobsQueryResult = NonNullable<Awaited<ReturnType<typeof activeJobs>>>
+export type ActiveJobsQueryError = globalThis.Error & { info?: ErrorModel; status?: number }
+
+
+/** @summary Lista as cópias em andamento e na fila */
+export function useActiveJobs<TData = Awaited<ReturnType<typeof activeJobs>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof activeJobs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof activeJobs>>,
+          TError,
+          Awaited<ReturnType<typeof activeJobs>>
+        > , 'initialData'
+      >, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Lista as cópias em andamento e na fila */
+export function useActiveJobs<TData = Awaited<ReturnType<typeof activeJobs>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof activeJobs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof activeJobs>>,
+          TError,
+          Awaited<ReturnType<typeof activeJobs>>
+        > , 'initialData'
+      >, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Lista as cópias em andamento e na fila */
+export function useActiveJobs<TData = Awaited<ReturnType<typeof activeJobs>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof activeJobs>>, TError, TData>>, fetch?: RequestInit}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Lista as cópias em andamento e na fila */
+export function useActiveJobs<TData = Awaited<ReturnType<typeof activeJobs>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof activeJobs>>, TError, TData>>, fetch?: RequestInit}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getActiveJobsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getCurrentJobUrl = () => {
 
 
@@ -588,7 +1078,7 @@ export const getCurrentJobUrl = () => {
 }
 
 /**
- * @summary Consulta a cópia atual ou a última concluída
+ * @summary Consulta a última cópia solicitada
  */
 export const currentJob = async ( options?: RequestInit): Promise<JobOutputBody> => {
 
@@ -648,7 +1138,7 @@ export type CurrentJobQueryResult = NonNullable<Awaited<ReturnType<typeof curren
 export type CurrentJobQueryError = globalThis.Error & { info?: ErrorModel; status?: number }
 
 
-/** @summary Consulta a cópia atual ou a última concluída */
+/** @summary Consulta a última cópia solicitada */
 export function useCurrentJob<TData = Awaited<ReturnType<typeof currentJob>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentJob>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -659,7 +1149,7 @@ export function useCurrentJob<TData = Awaited<ReturnType<typeof currentJob>>, TE
       >, fetch?: RequestInit}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Consulta a cópia atual ou a última concluída */
+/** @summary Consulta a última cópia solicitada */
 export function useCurrentJob<TData = Awaited<ReturnType<typeof currentJob>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentJob>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -670,12 +1160,12 @@ export function useCurrentJob<TData = Awaited<ReturnType<typeof currentJob>>, TE
       >, fetch?: RequestInit}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Consulta a cópia atual ou a última concluída */
+/** @summary Consulta a última cópia solicitada */
 export function useCurrentJob<TData = Awaited<ReturnType<typeof currentJob>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentJob>>, TError, TData>>, fetch?: RequestInit}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Consulta a cópia atual ou a última concluída */
+/** @summary Consulta a última cópia solicitada */
 export function useCurrentJob<TData = Awaited<ReturnType<typeof currentJob>>, TError = globalThis.Error & { info?: ErrorModel; status?: number }>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentJob>>, TError, TData>>, fetch?: RequestInit}
  , queryClient?: QueryClient

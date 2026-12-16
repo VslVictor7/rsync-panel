@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"homelab/rsync-panel/internal/filesystem"
-	"homelab/rsync-panel/internal/transfer"
+	"homelab/rsync-panel/internal/adapters/filesystem"
+	"homelab/rsync-panel/internal/domain"
 )
 
 type Runner struct {
@@ -28,7 +28,7 @@ type Runner struct {
 	DirMode, FileMode   uint32
 }
 
-func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)) error {
+func (r Runner) Copy(ctx context.Context, task domain.Task, progress func(int)) error {
 	logger := slog.With("job_id", task.JobID, "destination", task.Destination)
 	src, err := r.Source.OpenRoot(task.Source)
 	if err != nil {
@@ -70,7 +70,7 @@ func (r Runner) Copy(ctx context.Context, task transfer.Task, progress func(int)
 
 	// Stage files on the destination export. Link publishes each finished file
 	// without a check-then-rename race with another NFS client.
-	scratch := transfer.ScratchPrefix + rand.Text()
+	scratch := domain.ScratchPrefix + rand.Text()
 	if err := dest.Mkdir(scratch, 0700); err != nil {
 		return fmt.Errorf("criar pasta temporária: %w", err)
 	}

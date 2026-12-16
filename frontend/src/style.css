@@ -44,7 +44,7 @@ code { overflow-wrap: anywhere; color: light-dark(#254d6a, #a9d7f4); }
 [role='alert'] { color: light-dark(#8d1717, #ffaaa5); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .explorer {
-  max-width: 76rem;
+  max-width: 90rem;
   margin: 0 auto;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -142,7 +142,7 @@ input[type='checkbox'], input[type='radio'] { margin: 0; flex: 0 0 auto; }
   background: var(--panel);
   overflow-wrap: anywhere;
 }
-.list-body { block-size: clamp(18rem, 44vh, 30rem); flex-grow: 1; overflow: auto; }
+.list-body { block-size: clamp(19rem, 50vh, 34rem); flex-grow: 1; overflow: auto; }
 .list-body > p, .listing-error { padding: .6rem .65rem; }
 .listing-error button { margin-top: .4rem; }
 .entries { list-style: none; margin: 0; padding: .18rem .35rem; }
@@ -161,10 +161,10 @@ input[type='checkbox'], input[type='radio'] { margin: 0; flex: 0 0 auto; }
 }
 .result-path { display: block; color: var(--muted); }
 label.entry { cursor: pointer; }
-.folder-row { display: flex; align-items: center; }
-.folder-row input { margin-left: .3rem; }
-.folder-row button { min-width: 0; }
-label.entry:hover, .entry[data-selected='true'], .folder-row[data-selected='true'] {
+.folder-row, .destination-row { display: flex; align-items: center; }
+.folder-row input, .destination-row input { margin-left: .3rem; }
+.folder-row button, .destination-row > * { min-width: 0; }
+label.entry:hover, .entry[data-selected='true'], .folder-row[data-selected='true'], .destination-row[data-selected='true'] {
   background: var(--highlight);
   border-color: var(--border);
 }
@@ -223,7 +223,15 @@ label.entry:hover, .entry[data-selected='true'], .folder-row[data-selected='true
   );
 }
 .copy-footer > [role='alert'] { padding: 0 1rem .6rem; }
+.queue-full { padding: 0 1rem .6rem; }
 .copy-status { border-top: 1px solid var(--border); padding: .45rem 1rem .6rem; background: var(--panel); }
+.copy-status h2 { font-size: 1rem; margin-bottom: .3rem; }
+.transfer-row { border-top: 1px solid var(--divider); padding: .45rem 0; }
+.transfer-meta { color: var(--muted); font-size: .9rem; }
+.transfer-history { border-top: 1px solid var(--divider); margin-top: .45rem; padding-top: .35rem; }
+.transfer-history > summary { margin-bottom: .35rem; }
+.history-pages { display: flex; gap: .4rem; }
+.entry-action > p { flex-basis: 100%; }
 .progress { display: flex; align-items: center; gap: .6rem; margin: .25rem 0; font-variant-numeric: tabular-nums; }
 .progress progress { width: min(20rem, 85%); height: .8rem; }
 

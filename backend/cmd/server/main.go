@@ -17,9 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"homelab/rsync-panel/internal/httpapi"
-	"homelab/rsync-panel/internal/rsync"
-	"homelab/rsync-panel/internal/transfer"
+	"homelab/rsync-panel/internal/adapters/filesystem"
+	"homelab/rsync-panel/internal/adapters/httpapi"
+	"homelab/rsync-panel/internal/adapters/rsync"
+	"homelab/rsync-panel/internal/adapters/sqlite"
+	"homelab/rsync-panel/internal/application"
 )
 
 func main() {
@@ -97,10 +99,22 @@ func run(spec bool) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	service := transfer.New(ctx, source, destination, rsync.Runner{
+	store, err := sqlite.Open(ctx, env("STATE_DIR", "/data/state"))
+	if err != nil {
+		return fmt.Errorf("histórico SQLite: %w", err)
+	}
+	defer store.Close()
+	library := filesystem.Library{
+		Source: source, Destination: destination, UID: os.Geteuid(), GID: os.Getegid(), DirMode: dirMode,
+	}
+	copier := rsync.Runner{
 		Executable: rsyncPath, Source: source, Destination: destination,
 		UID: os.Geteuid(), GID: os.Getegid(), DirMode: dirMode, FileMode: fileMode,
-	}, dirMode, sourceReadOnly)
+	}
+	service, err := application.New(ctx, library, copier, sourceReadOnly, store)
+	if err != nil {
+		return fmt.Errorf("recuperar trabalhos pendentes: %w", err)
+	}
 	httpapi.Register(mux, service)
 	mux.Handle("GET /", http.FileServer(http.Dir(dist)))
 	protect := http.NewCrossOriginProtection()
@@ -125,6 +139,8 @@ func run(spec bool) error {
 	}()
 	select {
 	case err := <-errs:
+		stop()
+		service.Wait()
 		return err
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

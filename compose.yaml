@@ -14,6 +14,11 @@ services:
     ports:
       - "8089:8080"
     volumes:
+      - type: bind
+        source: ./state
+        target: /data/state
+        bind:
+          create_host_path: false
       - type: volume
         source: media
         target: /data/source

@@ -1,9 +1,11 @@
 FROM golang:1.27.4-alpine AS backend
+RUN apk add --no-cache gcc musl-dev
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /server ./cmd/server \
+RUN CGO_ENABLED=1 go build -trimpath -tags sqlite_omit_load_extension \
+    -ldflags="-s -w -linkmode external -extldflags -static" -o /server ./cmd/server \
     && /server -openapi > openapi.json
 
 FROM node:24-alpine AS frontend

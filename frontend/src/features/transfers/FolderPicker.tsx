@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ReactNode, SubmitEvent } from 'react'
-import { getBrowseQueryKey, getSearchQueryKey, useCreateFolder, useSearch } from '../../generated/api'
+import { getBrowseQueryKey, getSearchQueryKey, useCreateFolder, useDeleteEntry, useRenameEntry, useSearch } from '../../generated/api'
 import type { BrowseParams, Entry, ErrorModel, FoldersOutputBody } from '../../generated/api'
 import { errorMessage } from './errorMessage'
 
@@ -20,19 +20,30 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
   const [filter, setFilter] = useState('')
   const [submitted, setSubmitted] = useState<string | null>(null)
   const [creatingFolder, setCreatingFolder] = useState(false)
+  const [selectedName, setSelectedName] = useState('')
+  const [action, setAction] = useState<{ kind: 'rename' | 'delete'; entry: Entry }>()
   const queryClient = useQueryClient()
+  const refresh = () => queryClient.invalidateQueries({ queryKey: getBrowseQueryKey({ side, path }), exact: true })
+  const clearSearchCache = () => queryClient.invalidateQueries({ queryKey: getSearchQueryKey(), refetchType: 'none' })
   const createFolder = useCreateFolder({
     mutation: {
       onSuccess: async () => {
         clearSearch()
         setCreatingFolder(false)
-        await queryClient.invalidateQueries({ queryKey: getSearchQueryKey(), refetchType: 'none' })
+        await clearSearchCache()
       },
-      onSettled: async () => {
-        await queryClient.invalidateQueries({ queryKey: getBrowseQueryKey({ side, path }), exact: true })
-      },
+      onSettled: refresh,
     },
   })
+  async function doneOrganizing() {
+    setAction(undefined)
+    setSelectedName('')
+    await clearSearchCache()
+  }
+  const renameEntry = useRenameEntry({ mutation: { onSuccess: doneOrganizing, onSettled: refresh } })
+  const deleteEntry = useDeleteEntry({ mutation: { onSuccess: doneOrganizing, onSettled: refresh } })
+  const mutating = renameEntry.isPending || deleteEntry.isPending
+  const actionError = action?.kind === 'rename' ? renameEntry.error : deleteEntry.error
   const term = filter.trim()
   const foldedTerm = term.toLowerCase()
   const search = useSearch({ side, path, q: submitted ?? '' }, {
@@ -50,6 +61,7 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
     .filter((entry) => entry.name.toLowerCase().includes(foldedTerm))
     .sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder'))
   const isSource = side === 'source'
+  const selectedEntry = submitted === null ? entries?.find((entry) => entry.name === selectedName) : undefined
   const title = isSource ? 'Origem' : 'Destino'
   const root = isSource ? 'Downloads' : 'Mídia'
   const parts = path === '.' ? [] : path.split('/')
@@ -77,6 +89,25 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
     createFolder.mutate({ data: { side, path, name } })
   }
 
+  function submitAction(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!action || mutating || isSource) return
+    const target = { path, name: action.entry.name, kind: action.entry.kind }
+    if (action.kind === 'delete') {
+      deleteEntry.mutate({ params: target })
+    } else {
+      const newName = String(new FormData(event.currentTarget).get('name') ?? '').trim()
+      if (newName) renameEntry.mutate({ data: { ...target, newName } })
+    }
+  }
+
+  function beginAction(kind: 'rename' | 'delete') {
+    if (!selectedEntry) return
+    renameEntry.reset()
+    deleteEntry.reset()
+    setAction({ kind, entry: selectedEntry })
+  }
+
   return (
     <section className="folder-picker" aria-labelledby={`${side}-title`}>
       <header className="pane-heading">
@@ -91,12 +122,18 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
           <span aria-hidden="true">↻ </span>Atualizar
         </button>
         {data?.canCreateFolder && (
-          <button type="button" aria-expanded={creatingFolder} disabled={creatingFolder || createFolder.isPending} onClick={() => {
+          <button type="button" aria-expanded={creatingFolder} disabled={creatingFolder || createFolder.isPending || !!action} onClick={() => {
             createFolder.reset()
             setCreatingFolder(true)
           }}>
             Nova pasta
           </button>
+        )}
+        {!isSource && (
+          <>
+            <button type="button" disabled={!selectedEntry || !!action || creatingFolder || isFetching} onClick={() => beginAction('rename')}>Renomear</button>
+            <button type="button" disabled={!selectedEntry || !!action || creatingFolder || isFetching} onClick={() => beginAction('delete')}>Excluir</button>
+          </>
         )}
       </div>
       <nav className="breadcrumb" aria-label={`Caminho: ${title}`}>
@@ -115,6 +152,21 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
           <button type="submit" disabled={createFolder.isPending}>Criar</button>
           <button type="button" disabled={createFolder.isPending} onClick={() => setCreatingFolder(false)}>Cancelar</button>
           {createFolder.error && <p role="alert">{errorMessage(createFolder.error)}</p>}
+        </form>
+      )}
+      {action && (
+        <form className="pane-search entry-action" aria-label={action.kind === 'delete' ? 'Confirmar exclusão' : 'Renomear item'} onSubmit={submitAction}>
+          {action.kind === 'delete' ? (
+            <p>
+              Excluir permanentemente <code>{root}/{path === '.' ? '' : `${path}/`}{action.entry.name}</code>?
+              {action.entry.kind === 'folder' && ' Só pastas vazias podem ser excluídas.'}
+            </p>
+          ) : (
+            <input autoFocus required name="name" aria-label="Novo nome" defaultValue={action.entry.name} maxLength={255} disabled={mutating} />
+          )}
+          <button type="submit" disabled={mutating}>{action.kind === 'delete' ? 'Confirmar exclusão' : 'Salvar nome'}</button>
+          <button type="button" disabled={mutating} onClick={() => setAction(undefined)}>Cancelar</button>
+          {actionError && <p role="alert">{errorMessage(actionError)}</p>}
         </form>
       )}
       <form className="pane-search" aria-label={`Pesquisar: ${title}`} onSubmit={submitSearch}>
@@ -182,7 +234,11 @@ export function FolderPicker({ side, path, listing, onNavigate, selection, foote
             {!!entries?.length && (
               <ul className="entries" aria-label={`Conteúdo: ${title}`}>
                 {entries.map(({ name, kind }) => (
-                  <li key={name}>
+                  <li key={name} className={isSource ? undefined : 'destination-row'} data-selected={!isSource && selectedName === name}>
+                    {!isSource && (
+                      <input type="radio" name="destination-entry" aria-label={`Selecionar ${name}`} checked={selectedName === name}
+                        disabled={!!action} onChange={() => setSelectedName(name)} />
+                    )}
                     {kind === 'folder' ? (
                       <div className="folder-row" data-selected={selection?.kind === 'folder' && selection.names.includes(name)}>
                         {selection?.kind === 'folder' && (

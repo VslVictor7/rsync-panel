@@ -16,6 +16,11 @@ services:
       - "${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8080}:8080"
     volumes:
       - type: bind
+        source: ./state
+        target: /data/state
+        bind:
+          create_host_path: false
+      - type: bind
         source: "${NFS_SOURCE:?configure o caminho local NFS_SOURCE no .env}"
         target: /data/source
         read_only: "${SOURCE_READ_ONLY:-true}"

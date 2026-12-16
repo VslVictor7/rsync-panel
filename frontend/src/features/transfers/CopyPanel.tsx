@@ -1,9 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { SubmitEvent } from 'react'
-import { getCurrentJobQueryKey, useBrowse, useCurrentJob, useStartCopy } from '../../generated/api'
+import { getActiveJobsQueryKey, useActiveJobs, useBrowse, useStartCopy } from '../../generated/api'
 import type { Request } from '../../generated/api'
 import { FolderPicker } from './FolderPicker'
+import { TransferList } from './TransferList'
 import { errorMessage } from './errorMessage'
 
 type CopyMode = Exclude<Request['mode'], 'folder'>
@@ -37,20 +38,16 @@ export function CopyPanel() {
   const sourceListing = useBrowse({ side: 'source', path: source })
   const destinationListing = useBrowse({ side: 'destination', path: destination })
   const queryClient = useQueryClient()
-  const current = useCurrentJob({
-    query: { refetchInterval: (query) => query.state.data?.job?.state === 'running' ? 1000 : 5000 },
+  const active = useActiveJobs({
+    query: { refetchInterval: (query) => query.state.data?.jobs.length ? 1000 : 5000 },
   })
   const copy = useStartCopy({
     mutation: {
       onSuccess: async () => {
-        await queryClient.invalidateQueries({ queryKey: getCurrentJobQueryKey() })
+        await queryClient.invalidateQueries({ queryKey: getActiveJobsQueryKey() })
       },
     },
   })
-  const job = current.data?.job
-  const jobFolders = job?.folders ?? []
-  const completedFolders = job?.completedFolders ?? 0
-  const activeFolder = jobFolders[completedFolders]
   const selected = selection[mode]
   const isFolderMode = mode === 'folders'
   const itemLabel = isFolderMode
@@ -60,7 +57,7 @@ export function CopyPanel() {
   const target = ['Mídia', destination === '.' ? '' : destination, subfolder].filter(Boolean).join('/')
   const ready = selected.length > 0 && selected.length <= 500
   const canCopy = ready && sourceListing.isSuccess && destinationListing.isSuccess
-    && !current.isPending && !copy.isPending && job?.state !== 'running'
+    && !copy.isPending && !active.data?.queueFull
 
   function remember(update: Partial<Navigation>) {
     const next = { ...navigation, ...update }
@@ -153,52 +150,9 @@ export function CopyPanel() {
             {copy.isPending ? 'Iniciando…' : 'Copiar'}
           </button>
         </form>
+        {active.data?.queueFull && <p className="queue-full" role="status">Fila cheia. Aguarde uma vaga para enviar outra cópia.</p>}
         {copy.error && <p role="alert">{errorMessage(copy.error)}</p>}
-        <section className="copy-status" aria-label="Estado da cópia">
-          {current.error && <p role="alert">Não foi possível consultar o status: {errorMessage(current.error)}</p>}
-          {current.isPending && <p role="status">Consultando…</p>}
-          {job ? (
-            <>
-              <p role="status">
-                <strong>{job.state === 'running' ? 'Copiando' : job.state === 'succeeded' ? 'Cópia concluída' : 'Cópia falhou'}</strong>
-                {' — '}<code>Mídia/{job.destination === '.' ? '' : `${job.destination}/`}</code>
-              </p>
-              {jobFolders.length > 0 && (
-                <p>
-                  {completedFolders} de {jobFolders.length} {jobFolders.length === 1 ? 'pasta concluída' : 'pastas concluídas'}.
-                  {activeFolder && (job.state === 'running'
-                    ? <> Copiando pasta {completedFolders + 1} de {jobFolders.length}: <strong>{activeFolder}</strong>.</>
-                    : <> Falhou em <strong>{activeFolder}</strong>.</>)}
-                </p>
-              )}
-              <div className="progress">
-                <progress aria-label={activeFolder ? 'Progresso da pasta atual' : 'Progresso da cópia'} max={100} value={job.progress} />
-                <span>{job.progress}%</span>
-              </div>
-              {job.error && (
-                <p role="alert">
-                  {job.error} A origem foi mantida; arquivos concluídos podem ter ficado no destino.
-                </p>
-              )}
-              {jobFolders.length > 0 && job.state !== 'succeeded' && (
-                <details>
-                  <summary>Estado de cada pasta</summary>
-                  <ol className="copy-paths">
-                    {jobFolders.map((name, index) => (
-                      <li key={name}>
-                        <strong>{name}</strong> — {
-                          index < completedFolders ? 'Concluída'
-                            : index > completedFolders ? 'Não iniciada'
-                              : job.state === 'running' ? 'Copiando' : 'Falhou'
-                        }
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-              )}
-            </>
-          ) : !current.isPending && !current.error && <p>Pronto. Nenhuma cópia nesta sessão.</p>}
-        </section>
+        <TransferList active={active} />
       </footer>
     </>
   )

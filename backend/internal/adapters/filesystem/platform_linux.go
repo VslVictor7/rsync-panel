@@ -1,12 +1,15 @@
-package transfer
+package filesystem
 
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
 	"syscall"
+
+	"homelab/rsync-panel/internal/domain"
 )
 
 // Open each component from a pinned directory without following symlinks,
@@ -33,9 +36,9 @@ func openDirectory(ctx context.Context, anchor *os.File, name string) (*os.File,
 		if err != nil {
 			switch {
 			case errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.ELOOP):
-				err = ErrInvalid
+				err = domain.ErrInvalid
 			case errors.Is(err, syscall.ENOENT):
-				err = ErrMissing
+				err = domain.ErrMissing
 			}
 			return nil, &os.PathError{Op: "openat", Path: name, Err: err}
 		}
@@ -46,4 +49,21 @@ func openDirectory(ctx context.Context, anchor *os.File, name string) (*os.File,
 
 func mkdirAt(parent *os.File, name string) error {
 	return syscall.Mkdirat(int(parent.Fd()), name, 0700)
+}
+
+func removeEntry(parent *os.File, fdPath, name string, directory bool) error {
+	if directory {
+		return syscall.Rmdir(fdPath + "/" + name)
+	}
+	return syscall.Unlinkat(int(parent.Fd()), name)
+}
+
+func replaceEmptyDirectory(parent *os.File, name, reservation string) error {
+	fd := int(parent.Fd())
+	return syscall.Renameat(fd, name, fd, reservation)
+}
+
+func fileAttributes(info fs.FileInfo) (uid, gid int, mode uint32) {
+	stat := info.Sys().(*syscall.Stat_t)
+	return int(stat.Uid), int(stat.Gid), uint32(stat.Mode) & 07777
 }

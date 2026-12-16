@@ -1,0 +1,10 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: internal/adapters/sqlite/schema.sql
+    queries: internal/adapters/sqlite/queries.sql
+    gen:
+      go:
+        package: db
+        out: internal/adapters/sqlite/internal/db
+        sql_package: database/sql
